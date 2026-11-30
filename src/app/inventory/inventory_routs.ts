@@ -501,6 +501,13 @@ export const inventoryRoutes: Routes = [
           .then(m => m.SaleInvoiceReportComponent)
       },
       {
+        // GST Report (2026-11-30): From / To / Type (Sale Invoice, Purchase Invoice,
+        // Cancel/Return) + Generate - own page; must stay ABOVE the ':reportKey' catch-all.
+        path: 'gst-report',
+        loadComponent: () => import('./Inventory_Reports/gst-report/gst-report')
+          .then(m => m.InventoryGstReportComponent)
+      },
+      {
         path: ':reportKey',
         canActivate: [reportPermissionGuard],
         loadComponent: () => import('./Inventory_Reports/report-page/inventory-report-page')

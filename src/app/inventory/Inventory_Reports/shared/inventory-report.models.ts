@@ -38,7 +38,9 @@ export type InventoryReportFilterKey =
   | 'project'
   | 'department'
   | 'createdBy'
-  | 'approvedBy';
+  | 'approvedBy'
+  // GST Report (2026-11-30): Sale Invoice / Purchase Invoice / Cancel/Return.
+  | 'reportType';
 
 export type InventoryReportColumnType = 'text' | 'number' | 'currency' | 'date' | 'percent' | 'status';
 
@@ -109,8 +111,16 @@ export const INVENTORY_REPORT_PRIMARY_FILTERS: InventoryReportFilterKey[] = [
   'warehouseId',
   'fromDate',
   'toDate',
-  'status'
+  'status',
+  'reportType'
 ];
+
+/** GST Report "Type" options -> API reportType (323 sp_get_gst_report). */
+export const GST_REPORT_TYPES: Record<string, 'SI' | 'PI' | 'CR'> = {
+  'Sale Invoice': 'SI',
+  'Purchase Invoice': 'PI',
+  'Cancel/Return': 'CR'
+};
 
 // No static option lists: Branch/Segment/Warehouse/Product/Category/Brand/HSN/
 // Customer/Supplier/UOM are filled from the database by the report page.
@@ -138,5 +148,7 @@ export const INVENTORY_COMMON_REPORT_FILTERS: InventoryReportFilterDefinition[] 
   { key: 'project', label: 'Project', type: 'multiselect', placeholder: 'Select project', options: [] },
   { key: 'department', label: 'Department', type: 'multiselect', placeholder: 'Select department', options: [] },
   { key: 'createdBy', label: 'Created By', type: 'multiselect', placeholder: 'Select user', options: [] },
-  { key: 'approvedBy', label: 'Approved By', type: 'multiselect', placeholder: 'Select approver', options: [] }
+  { key: 'approvedBy', label: 'Approved By', type: 'multiselect', placeholder: 'Select approver', options: [] },
+  // GST Report only (fixed list, not master data).
+  { key: 'reportType', label: 'Type', type: 'select', placeholder: 'Select type', options: ['Sale Invoice', 'Purchase Invoice', 'Cancel/Return'] }
 ];

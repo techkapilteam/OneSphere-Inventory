@@ -446,10 +446,15 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['invoiceDate', 'Invoice Date', 'date'],
       ['invoiceNo', 'Invoice No'],
       ['customer', 'Customer'],
+      // 322 (user 2026-11-30): our branch the invoice was raised from (Group by
+      // "Branch Wise") and the invoice's Lead By name, for the old Customer Wise /
+      // Branch Wise Dues List formats.
+      ['branch', 'Branch'],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['receivedAmount', 'Received', 'currency', true],
       ['dueAmount', 'Due Amount', 'currency', true],
-      ['ageDays', 'Age (Days)', 'number']
+      ['ageDays', 'Age (Days)', 'number'],
+      ['leadName', 'Lead Name']
     ]),
     defaultGroupBy: 'customer'  }),
   // Product-wise Dues List (313): same invoices and due as the Dues List, one
@@ -789,6 +794,51 @@ export const SALE_INVOICE_REPORT: InventoryReportDefinition = phaseOneReport({
   ]),
   defaultGroupBy: 'section'
 });
+
+// GST Report (user 2026-11-30): same screen as every inventory report (filters in the
+// header, Generate / Reset, search, column chooser, export icons, paging) with a flat
+// grid - one row per item line in the client's GST format. Filters: From Date, To Date
+// and Type (Sale Invoice / Purchase Invoice / Cancel/Return). Endpoint gst-report
+// (323_gst_report.sql). Used by InventoryGstReportComponent (route 'gst-report');
+// kept out of INVENTORY_REPORTS. Invoice Value repeats on each line of an invoice,
+// so it has no footer total.
+// No Segment column (user 2026-11-30): built without phaseOneReport(), which puts a
+// visible Segment column in front of every report - not in the grid, the column
+// chooser or the exports.
+export const GST_REPORT: InventoryReportDefinition = {
+  phase: 1,
+  key: 'gstReport',
+  slug: 'gst-report',
+  title: 'GST Report',
+  groupId: 'gstCompliance',
+  endpoint: 'gst-report',
+  icon: 'pi pi-percentage',
+  purpose: 'Item-wise GST of sale invoices, purchase invoices, cancelled invoices and returns.',
+  audience: ['Accountant', 'Admin', 'Business Owner'],
+  filters: ['fromDate', 'toDate', 'reportType'],
+  columns: cols([
+    // Cancel/Return only: Sale Invoice Cancel / Sales Return / Purchase Invoice Cancel / Purchase Return.
+    ['sectionLabel', 'Type', 'text', false, false],
+    ['partyName', 'Receiver Name'],
+    ['partyGstin', 'Recipient GST No'],
+    ['stateName', 'State Name'],
+    ['invoiceNo', 'Invoice Number'],
+    ['invoiceDate', 'Invoice date', 'date'],
+    // Cancel/Return only (user 2026-11-30): shown by InventoryGstReportComponent for that Type.
+    ['cancelDate', 'Cancel Date', 'date', false, false],
+    ['returnDate', 'Return Date', 'date', false, false],
+    ['invoiceValue', 'Invoice Value', 'currency'],
+    ['hsnCode', 'HSN Code'],
+    ['description', 'Description'],
+    ['rate', 'Rate', 'number'],
+    ['taxableValue', 'Taxable Value', 'currency', true],
+    ['cgst', 'CGST', 'currency', true],
+    ['sgst', 'SGST', 'currency', true],
+    ['igst', 'IGST', 'currency', true],
+    ['cess', 'CESS', 'currency', true],
+    ['refNo', 'Ref No', 'text', false, false]
+  ])
+};
 
 export function inventoryReportGroupTitle(groupId: string): string {
   return INVENTORY_REPORT_GROUPS.find(group => group.id === groupId)?.title ?? 'Inventory Reports';
