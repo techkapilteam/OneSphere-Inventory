@@ -253,6 +253,35 @@ export interface PurchaseReport {
   taxSummary: PurchaseReportTaxRow[];
 }
 
+// Backs GET /api/reports/gst-report (inventory.sp_get_gst_report, 323_gst_report.sql):
+// one line per invoice / return item in the client's GST format.
+export type GstReportType = 'SI' | 'PI' | 'CR';
+
+export interface GstReportLine {
+  /** SALE INVOICE | PURCHASE INVOICE | SALE INVOICE CANCEL | SALES RETURN | PURCHASE INVOICE CANCEL | PURCHASE RETURN */
+  section: string;
+  partyName: string;
+  partyGstin: string;
+  stateName: string;
+  invoiceNo: string;
+  /** Vendor bill no (purchase), original invoice no (returns). */
+  refNo: string;
+  invoiceDate: string | null;
+  /** Cancel/Return: date a cancelled invoice was cancelled (null otherwise). */
+  cancelDate: string | null;
+  /** Cancel/Return: date of a sales / purchase return (null otherwise). */
+  returnDate: string | null;
+  invoiceValue: number;
+  hsnCode: string;
+  description: string;
+  rate: number;
+  taxableValue: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  cess: number;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -405,6 +434,21 @@ export class InventoryReportsService {
         })),
         taxSummary: Array.isArray(response?.summary?.taxSummary) ? response.summary!.taxSummary! : []
       })),
+      catchError(error => throwError(() => error))
+    );
+  }
+
+  /** GST Report (GET /api/reports/gst-report, 323_gst_report.sql): item-wise GST
+   *  lines. reportType SI = Sale Invoice, PI = Purchase Invoice, CR = Cancel/Return.
+   *  Location = login company / branch (API EffectiveReportLocation). */
+  getGstReport(reportType: GstReportType, fromDate: Date, toDate: Date): Observable<GstReportLine[]> {
+    const params = new HttpParams()
+      .set('reportType', reportType)
+      .set('fromDate', this.toDateParam(fromDate))
+      .set('toDate', this.toDateParam(toDate));
+
+    return this.commonService.getAPI('/reports/gst-report', params, 'YES').pipe(
+      map((response: { data?: GstReportLine[] }) => Array.isArray(response?.data) ? response.data : []),
       catchError(error => throwError(() => error))
     );
   }

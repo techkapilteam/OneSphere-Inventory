@@ -170,6 +170,8 @@ export class NavigationService {
                 { id: 'productwise-dues', name: 'Product-wise Dues List', route: '/dashboard/inventory/reports/productwise-dues', group: 'Customer & Supplier Reports' },
                 { id: 'collection-report', name: 'Collection Report', route: '/dashboard/inventory/reports/collection-report', group: 'Customer & Supplier Reports' },
                 { id: 'hsn-summary', name: 'HSN/SAC Summary Report', route: '/dashboard/inventory/reports/hsn-summary', group: 'GST & Compliance Reports' },
+                // GST Report: Sale Invoice / Purchase Invoice / Cancel-Return GST (2026-11-30).
+                { id: 'gst-report', name: 'GST Report', route: '/dashboard/inventory/reports/gst-report', group: 'GST & Compliance Reports' },
                 { id: 'batch-serial-expiry', name: 'Batch / Serial / Expiry Report', route: '/dashboard/inventory/reports/batch-serial-expiry', group: 'Batch / Serial / Expiry Reports' },
                 { id: 'product-profitability', name: 'Product Profitability Report', route: '/dashboard/inventory/reports/product-profitability', group: 'Costing & Profitability Reports' },
                 { id: 'low-stock-alert', name: 'Low Stock Alert Report', route: '/dashboard/inventory/reports/low-stock-alert', group: 'Alert & Exception Reports' },

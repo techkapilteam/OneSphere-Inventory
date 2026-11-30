@@ -998,7 +998,8 @@ export class InventoryReportPageComponent implements OnInit {
     project: 'pi pi-folder',
     department: 'pi pi-users',
     createdBy: 'pi pi-user-edit',
-    approvedBy: 'pi pi-verified'
+    approvedBy: 'pi pi-verified',
+    reportType: 'pi pi-list'
   };
 
   filterIcon(key: InventoryReportFilterKey): string {
@@ -1038,7 +1039,9 @@ export class InventoryReportPageComponent implements OnInit {
       // Midnight today: a `new Date()` with the current time is a few ms past
       // the picker's maxDate, so PrimeNG blanked the To Date box (user 2026-11-27).
       toDate: this.startOfDay(today),
-      status: []
+      status: [],
+      // GST Report: Type starts on Sale Invoice (only reports that declare the filter).
+      ...(this.report().filters.includes('reportType') ? { reportType: 'Sale Invoice' } : {})
     };
   }
 
@@ -1129,7 +1132,8 @@ export class InventoryReportPageComponent implements OnInit {
     // Vendor Dues too (plain amounts, like the old Vendor Wise Dues List).
     // Collection Report too (client format: plain amounts).
     // Purchase Invoice / Sale Invoice too (client Purchase / Sales Report format: plain amounts).
-    if (['stockLedger', 'duesList', 'productwiseDues', 'vendorDues', 'vendorPaymentReport', 'collectionReport', 'purchaseInvoice', 'saleInvoice'].includes(this.report().key)) return amount;
+    // GST Report too (client GST format: plain amounts).
+    if (['stockLedger', 'duesList', 'productwiseDues', 'vendorDues', 'vendorPaymentReport', 'collectionReport', 'purchaseInvoice', 'saleInvoice', 'gstReport'].includes(this.report().key)) return amount;
     return `Rs. ${amount}`;
   }
 
@@ -1231,6 +1235,8 @@ export class InventoryReportPageComponent implements OnInit {
       serialNo: ['serialNo', 'serial'],
       uom: ['uom', 'billingUOM'],
       status: ['status', 'risk'],
+      // GST Report Type is sent to the API, not matched against row fields.
+      reportType: [],
       project: ['project', 'location'],
       department: ['department'],
       createdBy: ['createdBy'],

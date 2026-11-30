@@ -82,6 +82,9 @@ export interface InventoryExportDocument {
   pdfCompactLeftLabels?: boolean;
   /** PDF only: table header font size (default 10) — smaller lets wide lists fit portrait. */
   pdfHeadFontSize?: number;
+  /** PDF only: body font size (default 7.5 in a tax grid, 8 otherwise) — GST Report
+   *  Cancel/Return uses 7.5 so its 17-19 columns fit landscape. */
+  pdfBodyFontSize?: number;
   /** PDF only, tax grid (columnGroups): headings filled #0b4093 with white
    *  text, like the Purchase Invoice grid, instead of the plain white header. */
   pdfBlueHead?: boolean;
@@ -1033,8 +1036,8 @@ export class InventoryExportService {
         : { fillColor: HEADER_COLOR, textColor: 255, halign: 'center', valign: 'middle', fontSize: document.pdfHeadFontSize || 10 },
       // Previous: styles: { fontSize: 8, cellPadding: 0.8, overflow: 'linebreak', valign: 'middle' } as any,
       styles: taxGrid
-        ? { fontSize: 7.5 * gs, cellPadding: 0.8 * gs, overflow: 'linebreak', valign: 'top', lineColor: 0, lineWidth: 0.2, textColor: 0 } as any
-        : { fontSize: 8, cellPadding: 0.8, overflow: 'linebreak', valign: 'middle' } as any,
+        ? { fontSize: (document.pdfBodyFontSize || 7.5) * gs, cellPadding: 0.8 * gs, overflow: 'linebreak', valign: 'top', lineColor: 0, lineWidth: 0.2, textColor: 0 } as any
+        : { fontSize: document.pdfBodyFontSize || 8, cellPadding: 0.8, overflow: 'linebreak', valign: 'middle' } as any,
       columnStyles,
       didParseCell: (data: any) => {
         // Previous: "Rate %" broke as "Rat / e %" in its narrow column. Now it
