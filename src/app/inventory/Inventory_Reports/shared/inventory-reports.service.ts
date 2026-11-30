@@ -1,5 +1,5 @@
-import { Injectable } from '@angular/core';
-import { HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { catchError, map, Observable, throwError } from 'rxjs';
 import { CommonService } from '../../../core/services/Common/common.service';
 import {
@@ -195,7 +195,8 @@ export interface ProductwiseAgeingReport {
   providedIn: 'root'
 })
 export class InventoryReportsService {
-  constructor(private readonly commonService: CommonService) {}
+  constructor(private readonly commonService: CommonService) { }
+  private readonly http = inject(HttpClient);
 
   getStockValuationComparison(productId: number, hypotheticalQty: number): Observable<StockValuationComparison> {
     const params = new HttpParams()
@@ -405,5 +406,20 @@ export class InventoryReportsService {
     const month = String(value.getMonth() + 1).padStart(2, '0');
     const day = String(value.getDate()).padStart(2, '0');
     return `${value.getFullYear()}-${month}-${day}`;
+  }
+
+
+  profitLossReport(fromdate: string, todate: string, companyname: string, grouptype: string, reporttype: string, exporttype: string, branchname: string) {
+    debugger;
+    let params = new HttpParams()
+      .set('pFromdate', fromdate)
+      .set('pTodate', todate)
+      .set('pcompanyname', companyname)
+      .set('groupType', grouptype)
+      .set('reportType', reporttype)
+      .set('exporttype', exporttype)
+      .set('pbranchname', branchname);
+    let url = 'https://gstglobal.kapilit.com/api/CentralSuppliances/Central/GetGlobalProfitLossMonthWiseReport';
+    return this.http.get<string[]>(url, { params: params });
   }
 }

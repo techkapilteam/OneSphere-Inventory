@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
+import { CommonService } from '../../../core/services/Common/common.service';
 
 import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
 import {
@@ -59,11 +60,19 @@ export class ProfitLossReportComponent {
   private readonly reportsService = inject(InventoryReportsService);
   private readonly exportService = inject(InventoryExportService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly commonService = inject(CommonService);
 
   readonly reportTypeOptions: Array<{ label: string; value: ProfitLossReportType }> = [
     { label: 'Income & Expenses', value: 'IE' },
     { label: 'Assets & Liabilities', value: 'AL' }
   ];
+
+  exportTypes = [{ label: 'PDF', value: 'Pdf' }];
+  exportType = 'Pdf';
+
+  // As On Date checkbox
+  isAsOn = false;
+  private generatedAsOn = false;
 
   readonly todayDate = new Date();
   readonly fromDate = signal<Date>(new Date(this.todayDate.getFullYear(), this.todayDate.getMonth(), 1));
@@ -104,6 +113,18 @@ export class ProfitLossReportComponent {
     this.reportType.set(value ?? 'IE');
   }
 
+  asOnChanged(event: Event): void {
+    this.isAsOn = (event.target as HTMLInputElement).checked;
+    this.report.set(null);
+    this.errorMessage.set('');
+  }
+
+  // 1st April of the financial year that the date falls in
+  private financialYearStart(date: Date): Date {
+    const year = date.getMonth() >= 3 ? date.getFullYear() : date.getFullYear() - 1;
+    return new Date(year, 3, 1);
+  }
+
   setFromDate(value: Date | null): void {
     if (value) this.fromDate.set(value);
   }
@@ -112,9 +133,10 @@ export class ProfitLossReportComponent {
     if (value) this.toDate.set(value);
   }
 
+  // generate(): void {
   generate(): void {
-    const from = this.fromDate();
-    const to = this.toDate();
+    const to = this.isAsOn ? this.fromDate() : this.toDate();
+    const from = this.isAsOn ? this.financialYearStart(to) : this.fromDate();
     if (from > to) {
       this.errorMessage.set('From Date cannot be after To Date.');
       return;
@@ -127,6 +149,7 @@ export class ProfitLossReportComponent {
         next: result => {
           this.generatedFrom.set(from);
           this.generatedTo.set(to);
+          this.generatedAsOn = this.isAsOn;
           this.report.set(result);
           this.loading.set(false);
         },
@@ -142,6 +165,7 @@ export class ProfitLossReportComponent {
     this.fromDate.set(new Date(this.todayDate.getFullYear(), this.todayDate.getMonth(), 1));
     this.toDate.set(new Date(this.todayDate.getFullYear(), this.todayDate.getMonth(), this.todayDate.getDate()));
     this.reportType.set('IE');
+    this.isAsOn = false;
     this.generate();
   }
 
@@ -170,7 +194,10 @@ export class ProfitLossReportComponent {
     const from = this.generatedFrom() ?? this.fromDate();
     const to = this.generatedTo() ?? this.toDate();
     // Assets & Liabilities = balances as on To Date (From Date is not used).
-    return report.reportType === 'AL'
+    // return report.reportType === 'AL'
+    //   ? `As on: ${d(to)}`
+    //   : `Between: ${d(from)} And ${d(to)}`;
+    return (report.reportType === 'AL' || this.generatedAsOn)
       ? `As on: ${d(to)}`
       : `Between: ${d(from)} And ${d(to)}`;
   }
@@ -191,6 +218,72 @@ export class ProfitLossReportComponent {
     const doc = this.exportDocument();
     if (doc) this.exportService.excel(doc);
   }
+
+  private formatFileDate(date: Date): string {
+    const day = String(date.getDate()).padStart(2, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    return `${date.getFullYear()}-${month}-${day}`;
+  }
+
+  exportReport(exporttype: string): void {
+    const fromdate = this.formatFileDate(this.fromDate());
+    const todate = this.isAsOn
+      ? fromdate
+      : this.formatFileDate(this.toDate());
+    this.printReports(fromdate, todate, exporttype);
+  }
+
+  printReports(fromdate: string, todate: string, exporttype: string) {
+    debugger;
+    const companyname = this.commonService._getCompanyDetails()?.companyName ?? '';
+    // Use the currently selected branch, not the first branch in the login list.
+    const authBranches: any[] = JSON.parse(sessionStorage.getItem('authBranches') || '[]');
+    const currentBranchCode = this.commonService.getBranchCode();
+    const branchname =
+      authBranches.find(b => b?.branchCode === currentBranchCode)?.branchName
+      ?? this.commonService._getCompanyDetails()?.branchName
+      ?? authBranches[0]?.branchName
+      ?? '';
+    const grouptype = this.isAsOn ? 'ASON' : 'BETWEEN';
+    const reporttype = this.reportType();
+    console.log('Profit & Loss export params:', { fromdate, todate, grouptype, reporttype, exporttype, companyname, branchname });
+
+    this.reportsService.profitLossReport(fromdate, todate, companyname, grouptype, reporttype, exporttype, branchname).subscribe({
+      next: (res: any) => {
+        console.log('Response received:', res);
+
+        let urls: any = res;
+        try { urls = JSON.parse(res); } catch { }
+        if (typeof urls === 'string') {
+          urls = urls.trim();
+          if (!urls || (!urls.includes('/') && !urls.includes('.'))) {
+            alert(urls || 'No data found for the selected date.');
+            return;
+          }
+        }
+        const baseUrl = 'https://gstglobal.kapilit.com/';
+        // const baseUrl = 'https://192.168.14.150:44300/';
+
+        if (Array.isArray(urls)) {
+          urls.forEach(url => window.open(`${baseUrl}${url}`, '_blank'));
+        } else if (typeof urls === 'string') {
+          window.open(`${baseUrl}${urls}`, '_blank');
+        } else {
+          alert('The report URL returned is in an invalid format.');
+        }
+      },
+      error: (err: any) => {
+        console.error('Error downloading the report', err);
+        const status = err?.status;
+        if (status === 404 || status === 204 || status === 400) {
+          alert('No data found for the selected date.');
+        } else {
+          alert('An error occurred while generating the report. Please try again.');
+        }
+      }
+    });
+  }
+
 
   private exportDocument(): InventoryExportDocument | null {
     const report = this.report();
