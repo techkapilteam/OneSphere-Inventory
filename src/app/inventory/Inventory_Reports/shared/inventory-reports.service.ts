@@ -191,6 +191,68 @@ export interface ProductwiseAgeingReport {
   message: string;
 }
 
+// Backs GET /api/reports/purchase-invoice-register (inventory.sp_get_purchase_invoice_register,
+// 320_purchase_report_line_items.sql): purchase invoices dated fromDate..toDate,
+// each with its lines, plus a per-GST-rate summary (purchases / cancels /
+// returns / net). Line totals + otherCharges - otherDeductions = netAmount.
+export interface PurchaseReportItem {
+  sno: number;
+  product: string;
+  variant: string | null;
+  qty: number;
+  price: number;
+  /** qty x price, before the line discount (ex-GST). */
+  amount: number;
+  /** Line discount amount. */
+  deduction: number;
+  taxableAmount: number;
+  cgstRate: number;
+  sgstRate: number;
+  igstRate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  total: number;
+}
+
+export interface PurchaseReportInvoice {
+  invoiceDate: string | null;
+  invoiceNo: string;
+  supplier: string;
+  supplierInvoiceNo: string | null;
+  supplierInvoiceDate: string | null;
+  vendorGstin: string;
+  taxableAmount: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  /** Transport charges + positive round off. */
+  otherCharges: number;
+  /** Negative round off. */
+  otherDeductions: number;
+  transportCharges: number;
+  roundOff: number;
+  netAmount: number;
+  status: string;
+  items: PurchaseReportItem[];
+}
+
+export interface PurchaseReportTaxRow {
+  gstRate: number;
+  cgstRate: number;
+  sgstRate: number;
+  igstRate: number;
+  purchase: number; purchaseCgst: number; purchaseSgst: number; purchaseIgst: number;
+  cancel: number; cancelCgst: number; cancelSgst: number; cancelIgst: number;
+  returns: number; returnCgst: number; returnSgst: number; returnIgst: number;
+  net: number; netCgst: number; netSgst: number; netIgst: number;
+}
+
+export interface PurchaseReport {
+  invoices: PurchaseReportInvoice[];
+  taxSummary: PurchaseReportTaxRow[];
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -318,8 +380,33 @@ export class InventoryReportsService {
       .getAPI(`/reports/${report.endpoint}`, params, 'YES')
       .pipe(
         map(response => this.normalizeResponse(response)),
+        // Purchase Invoice Register: newest invoice first, as before 320 (320 lists oldest
+        // first for the separate Purchase Invoice screen).
+        map(response => report.key === 'purchaseInvoiceRegister'
+          ? { ...response, data: [...response.data].reverse() }
+          : response),
         catchError(error => throwError(() => error))
       );
+  }
+
+  /** Purchase Invoice screen (client "Purchase Report" format, 320): the
+   *  invoices with their items[] (oldest first) and the GST-rate summary.
+   *  Location = the login company / branch (API EffectiveReportLocation). */
+  getPurchaseInvoiceReport(fromDate: Date, toDate: Date): Observable<PurchaseReport> {
+    const params = new HttpParams()
+      .set('fromDate', this.toDateParam(fromDate))
+      .set('toDate', this.toDateParam(toDate));
+
+    return this.commonService.getAPI('/reports/purchase-invoice-register', params, 'YES').pipe(
+      map((response: { data?: PurchaseReportInvoice[]; summary?: { taxSummary?: PurchaseReportTaxRow[] } }) => ({
+        invoices: (Array.isArray(response?.data) ? response.data : []).map(inv => ({
+          ...inv,
+          items: Array.isArray(inv?.items) ? inv.items : []
+        })),
+        taxSummary: Array.isArray(response?.summary?.taxSummary) ? response.summary!.taxSummary! : []
+      })),
+      catchError(error => throwError(() => error))
+    );
   }
 
   private buildParams(filters: InventoryReportFilters, page: number, pageSize: number): HttpParams {
