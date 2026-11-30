@@ -195,10 +195,28 @@ export class InventoryReportPageComponent implements OnInit {
 
   readonly groupTitle = computed(() => inventoryReportGroupTitle(this.report().groupId));
   readonly groupIcon = computed(() => inventoryReportGroupIcon(this.report().groupId));
-  readonly groupByOptions = computed(() => [
-    { label: 'No group', value: '' },
-    ...this.report().columns.map(column => ({ label: `Group by ${column.label}`, value: column.key }))
-  ]);
+  // Previous: readonly groupByOptions = computed(() => [
+  //   { label: 'No group', value: '' },
+  //   ...this.report().columns.map(column => ({ label: `Group by ${column.label}`, value: column.key }))
+  // ]);
+  // Dues List (user 2026-11-30): all the usual options, with Customer / Branch
+  // shown as "Customer Wise" / "Branch Wise" (the old report formats) at the top.
+  // Previous (only the two): this.report().key === 'duesList' ? [Customer Wise, Branch Wise] : [...]
+  readonly groupByOptions = computed(() => {
+    const dues = this.report().key === 'duesList';
+    const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise' } : {};
+    const columns = this.report().columns;
+    const ordered = dues
+      ? [
+          ...columns.filter(column => column.key in named),
+          ...columns.filter(column => !(column.key in named))
+        ]
+      : columns;
+    return [
+      { label: 'No group', value: '' },
+      ...ordered.map(column => ({ label: named[column.key] ?? `Group by ${column.label}`, value: column.key }))
+    ];
+  });
 
   // Filters with no real master/API source (their options were only hardcoded
   // demo names) are not shown -- no static data in any Inventory report.
@@ -483,7 +501,13 @@ export class InventoryReportPageComponent implements OnInit {
       groups.set(label, [...(groups.get(label) ?? []), row]);
     });
 
-    return Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
+    // Previous: return Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
+    const grouped = Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
+    // Dues List: groups in A-Z order (Branch Wise rows arrive in customer order).
+    if (this.report().key === 'duesList') {
+      grouped.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+    }
+    return grouped;
   });
 
   readonly summaryCards = computed(() => {
@@ -744,6 +768,13 @@ export class InventoryReportPageComponent implements OnInit {
     const groupKey = this.groupBy();
     const toCells = (row: InventoryReportRow) => columns.map(column => this.formatCell(row[column.key], column));
 
+    // Dues List (user 2026-11-30): the old "Customer Wise Dues List" and
+    // "Branch Wise Dues List" formats, picked by Group by. Fixed columns per
+    // format (not the screen's column chooser), amounts with 2 decimals.
+    if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch')) {
+      return this.duesListExportDocument(groupKey, to);
+    }
+
     // Vendor Dues: old "Vendor Wise Dues List" layout - vendor name alone as the
     // group heading, blank vendor cell on invoice rows, "Total:" per vendor.
     // Previous: const vendorDuesLayout = this.report().key === 'vendorDues' && groupKey === 'supplier';
@@ -853,6 +884,62 @@ export class InventoryReportPageComponent implements OnInit {
       groupRowIndexes,
       periodText,
       fileName: exportTitle
+    };
+  }
+
+  // Dues List PDF / Excel / Print in the old formats:
+  //  Customer Wise - Customer Name | Invoice | Invoice Date | Total Amount | Due Amount | Due Days | Lead Name;
+  //                  customer name as the group heading, "Total:" per customer.
+  //  Branch Wise   - Invoice No | Customer Name | Invoice Date | Total Amount | Due Amount | Agent Name | Lead Name;
+  //                  "BRANCH NAME : x" heading, "Amount :" (due) per branch, "Total Amount :" at the end.
+  // Agent Name is printed blank - no agent is captured on the Sales Invoice.
+  private duesListExportDocument(groupKey: 'customer' | 'branch', asOn: Date | null): InventoryExportDocument {
+    const money = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const pdfDate = (value: unknown) => {
+      const date = value ? new Date(String(value)) : null;
+      return date && !Number.isNaN(date.getTime()) ? formatDate(date, 'dd-MMM-yyyy', 'en-US') : '';
+    };
+    const sumOf = (rows: InventoryReportRow[], key: string) => rows.reduce((acc, row) => acc + this.numberValue(row[key]), 0);
+    const text = (value: unknown) => String(value ?? '');
+    const rows: string[][] = [];
+    const groupRowIndexes: number[] = [];
+    const groups = this.groupedRows();
+    const allRows = groups.flatMap(group => group.rows);
+    const customerWise = groupKey === 'customer';
+
+    const columns = customerWise
+      ? ['Customer Name', 'Invoice', 'Invoice Date', 'Total Amount', 'Due Amount', 'Due Days', 'Lead Name']
+      : ['Invoice No', 'Customer Name', 'Invoice Date', 'Total Amount', 'Due Amount', 'Agent Name', 'Lead Name'];
+
+    groups.forEach(group => {
+      groupRowIndexes.push(rows.length);
+      rows.push(columns.map((_, index) => index === 0 ? (customerWise ? group.label : `BRANCH NAME : ${group.label}`) : ''));
+      group.rows.forEach(row => rows.push(customerWise
+        ? ['', text(row['invoiceNo']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
+           money(this.numberValue(row['dueAmount'])), text(row['ageDays']), text(row['leadName'])]
+        : [text(row['invoiceNo']), text(row['customer']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
+           money(this.numberValue(row['dueAmount'])), '', text(row['leadName'])]));
+      groupRowIndexes.push(rows.length);
+      rows.push(customerWise
+        ? ['', '', 'Total:', money(sumOf(group.rows, 'totalAmount')), money(sumOf(group.rows, 'dueAmount')), '', '']
+        : ['', '', '', 'Amount :', money(sumOf(group.rows, 'dueAmount')), '', '']);
+    });
+
+    if (rows.length) {
+      groupRowIndexes.push(rows.length);
+      rows.push(customerWise
+        ? ['', '', 'Grand Total:', money(sumOf(allRows, 'totalAmount')), money(sumOf(allRows, 'dueAmount')), '', '']
+        : ['', '', '', 'Total Amount :', money(sumOf(allRows, 'dueAmount')), '', '']);
+    }
+
+    const title = customerWise ? 'Customer Wise Dues List' : 'Branch Wise Dues List';
+    return {
+      title,
+      columns,
+      rows,
+      groupRowIndexes,
+      periodText: asOn ? `As on Date ${formatDate(asOn, 'dd-MMM-yyyy', 'en-US')}` : '',
+      fileName: title
     };
   }
 

@@ -446,10 +446,15 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['invoiceDate', 'Invoice Date', 'date'],
       ['invoiceNo', 'Invoice No'],
       ['customer', 'Customer'],
+      // 322 (user 2026-11-30): our branch the invoice was raised from (Group by
+      // "Branch Wise") and the invoice's Lead By name, for the old Customer Wise /
+      // Branch Wise Dues List formats.
+      ['branch', 'Branch'],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['receivedAmount', 'Received', 'currency', true],
       ['dueAmount', 'Due Amount', 'currency', true],
-      ['ageDays', 'Age (Days)', 'number']
+      ['ageDays', 'Age (Days)', 'number'],
+      ['leadName', 'Lead Name']
     ]),
     defaultGroupBy: 'customer'  }),
   // Product-wise Dues List (313): same invoices and due as the Dues List, one
