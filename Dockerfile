@@ -6,7 +6,8 @@
 # The OneSphere shell loads it from <this origin>/remoteEntry.json (set CHIKITSALAYAM_URL / HRMS_URL / INVENTORY_URL
 # on the shell container). It takes the API address from the shell's session, so it needs no settings of its own.
 
-FROM node:24-bookworm-slim AS build
+# build stage on the machine's own platform (fast); its output is static files for any platform
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS build
 WORKDIR /src
 # no CLI prompts / analytics in an unattended build
 ENV CI=true NG_CLI_ANALYTICS=false
