@@ -204,7 +204,9 @@ export class InventoryReportPageComponent implements OnInit {
   // Previous (only the two): this.report().key === 'duesList' ? [Customer Wise, Branch Wise] : [...]
   readonly groupByOptions = computed(() => {
     const dues = this.report().key === 'duesList';
-    const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise' } : {};
+    // Previous: const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise' } : {};
+    // 324: + Region Wise (customer's Region from Customer Master).
+    const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise', region: 'Region Wise' } : {};
     const columns = this.report().columns;
     const ordered = dues
       ? [
@@ -771,7 +773,9 @@ export class InventoryReportPageComponent implements OnInit {
     // Dues List (user 2026-11-30): the old "Customer Wise Dues List" and
     // "Branch Wise Dues List" formats, picked by Group by. Fixed columns per
     // format (not the screen's column chooser), amounts with 2 decimals.
-    if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch')) {
+    // Previous: if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch')) {
+    // 324: Region Wise uses the Branch Wise layout with "REGION NAME :".
+    if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch' || groupKey === 'region')) {
       return this.duesListExportDocument(groupKey, to);
     }
 
@@ -893,7 +897,8 @@ export class InventoryReportPageComponent implements OnInit {
   //  Branch Wise   - Invoice No | Customer Name | Invoice Date | Total Amount | Due Amount | Agent Name | Lead Name;
   //                  "BRANCH NAME : x" heading, "Amount :" (due) per branch, "Total Amount :" at the end.
   // Agent Name is printed blank - no agent is captured on the Sales Invoice.
-  private duesListExportDocument(groupKey: 'customer' | 'branch', asOn: Date | null): InventoryExportDocument {
+  //  Region Wise (324) - same as Branch Wise with "REGION NAME : x" headings.
+  private duesListExportDocument(groupKey: 'customer' | 'branch' | 'region', asOn: Date | null): InventoryExportDocument {
     const money = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const pdfDate = (value: unknown) => {
       const date = value ? new Date(String(value)) : null;
@@ -913,7 +918,9 @@ export class InventoryReportPageComponent implements OnInit {
 
     groups.forEach(group => {
       groupRowIndexes.push(rows.length);
-      rows.push(columns.map((_, index) => index === 0 ? (customerWise ? group.label : `BRANCH NAME : ${group.label}`) : ''));
+      // Previous: rows.push(columns.map((_, index) => index === 0 ? (customerWise ? group.label : `BRANCH NAME : ${group.label}`) : ''));
+      const heading = customerWise ? group.label : `${groupKey === 'region' ? 'REGION NAME' : 'BRANCH NAME'} : ${group.label}`;
+      rows.push(columns.map((_, index) => index === 0 ? heading : ''));
       group.rows.forEach(row => rows.push(customerWise
         ? ['', text(row['invoiceNo']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
            money(this.numberValue(row['dueAmount'])), text(row['ageDays']), text(row['leadName'])]
@@ -932,7 +939,8 @@ export class InventoryReportPageComponent implements OnInit {
         : ['', '', '', 'Total Amount :', money(sumOf(allRows, 'dueAmount')), '', '']);
     }
 
-    const title = customerWise ? 'Customer Wise Dues List' : 'Branch Wise Dues List';
+    // Previous: const title = customerWise ? 'Customer Wise Dues List' : 'Branch Wise Dues List';
+    const title = customerWise ? 'Customer Wise Dues List' : groupKey === 'region' ? 'Region Wise Dues List' : 'Branch Wise Dues List';
     return {
       title,
       columns,

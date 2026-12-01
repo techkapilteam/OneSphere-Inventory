@@ -450,6 +450,9 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       // "Branch Wise") and the invoice's Lead By name, for the old Customer Wise /
       // Branch Wise Dues List formats.
       ['branch', 'Branch'],
+      // 324 (user 2026-12-01): customer's Region from Customer Master (Internal
+      // customers only; others = "Not specified") - Group by "Region Wise".
+      ['region', 'Region'],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['receivedAmount', 'Received', 'currency', true],
       ['dueAmount', 'Due Amount', 'currency', true],

@@ -7721,6 +7721,29 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.collectFormField('contactSource', contact?.source ?? null);
       this.maybeAutoCode('name', contact?.name || '');
     }
+    // 324/325 (user 2026-12-01): in Customer Master, picking a name that is
+    // already a saved customer binds its Internal Region tick, Region and
+    // Branch (same values the grid Edit popup shows).
+    if (contact && this.config?.key === 'customerMaster') {
+      this.bindSavedCustomerInternalRegion(contact);
+    }
+  }
+
+  private bindSavedCustomerInternalRegion(contact: GlobalContactOption): void {
+    const norm = (v: unknown) => String(v ?? '').trim().toUpperCase();
+    const records: any[] = this.savedRecordObjects() || [];
+    const contactId = contact?.id ?? null;
+    const name = norm(contact?.name);
+    const saved = (contactId !== null
+        ? records.find((r: any) => r?.contact_id != null && String(r.contact_id) === String(contactId)
+            && (!contact?.source || !r?.contact_source || r.contact_source === contact.source))
+        : null)
+      || (name ? records.find((r: any) => norm(r?.customer_name) === name) : null);
+    if (!saved) return;
+    const internal = !!saved.is_internal;
+    this.collectFormField('isInternal', internal);
+    this.collectFormField('region', internal ? (saved.region || '') : '');
+    this.collectFormField('internalBranch', internal ? (saved.internal_branch || '') : '');
   }
 
   selectPartyContactPerson(contact: GlobalContactOption | null): void {
@@ -22434,6 +22457,83 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return Array.isArray(sourceRow) ? sourceRow.map(cell => String(cell ?? '')) : null;
   }
 
+  // 325 (user 2026-12-01): Customer Master grid Edit. Saved customers stay
+  // locked; the Edit button opens a small popup to change ONLY Internal,
+  // Region and Branch (PUT customers/{id}/internal-region).
+  readonly customerRegionEditRecord = signal<any | null>(null);
+  readonly customerRegionEditInternal = signal(false);
+  readonly customerRegionEditRegion = signal('');
+  readonly customerRegionEditBranch = signal('');
+  readonly customerRegionEditError = signal('');
+  readonly customerRegionEditSaving = signal(false);
+
+  openCustomerRegionEdit(row: string[]): void {
+    const record = this.findRecordByRow(row);
+    if (!record?.id) return;
+    this.customerRegionEditRecord.set(record);
+    this.customerRegionEditInternal.set(!!record.is_internal);
+    this.customerRegionEditRegion.set(record.region || '');
+    this.customerRegionEditBranch.set(record.internal_branch || '');
+    this.customerRegionEditError.set('');
+  }
+
+  closeCustomerRegionEdit(): void {
+    if (this.customerRegionEditSaving()) return;
+    this.customerRegionEditRecord.set(null);
+  }
+
+  setCustomerRegionEditInternal(checked: boolean): void {
+    this.customerRegionEditInternal.set(checked);
+    if (!checked) {
+      this.customerRegionEditRegion.set('');
+      this.customerRegionEditBranch.set('');
+    }
+    this.customerRegionEditError.set('');
+  }
+
+  // Suggestions = values already saved on other customers (same spelling reused).
+  customerSavedValues(field: 'region' | 'internal_branch'): string[] {
+    const seen = new Map<string, string>();
+    (this.savedRecordObjects() || []).forEach((r: any) => {
+      const value = String(r?.[field] ?? '').trim();
+      if (value && !seen.has(value.toUpperCase())) seen.set(value.toUpperCase(), value);
+    });
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }
+
+  saveCustomerRegionEdit(): void {
+    const record = this.customerRegionEditRecord();
+    if (!record?.id || this.customerRegionEditSaving()) return;
+    const isInternal = this.customerRegionEditInternal();
+    const region = this.customerRegionEditRegion().trim();
+    const branch = this.customerRegionEditBranch().trim();
+    if (isInternal && !region) { this.customerRegionEditError.set('Region is required for an Internal customer.'); return; }
+    if (isInternal && !branch) { this.customerRegionEditError.set('Branch is required for an Internal customer.'); return; }
+
+    this.customerRegionEditSaving.set(true);
+    this.customerRegionEditError.set('');
+    this.inventoryConfigService.updateCustomerInternalRegion(record.id, {
+      is_internal: isInternal,
+      region: isInternal ? region : null,
+      internal_branch: isInternal ? branch : null
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: res => {
+        this.customerRegionEditSaving.set(false);
+        if (!res.success) {
+          this.customerRegionEditError.set(res.message || 'Could not update Region / Branch.');
+          return;
+        }
+        this.customerRegionEditRecord.set(null);
+        this.saveMsg.set('Region / Branch updated successfully.');
+        this.loadApiRecords();
+      },
+      error: (err: any) => {
+        this.customerRegionEditSaving.set(false);
+        this.customerRegionEditError.set(this.apiErrorMessage(err, 'Could not update Region / Branch.'));
+      }
+    });
+  }
+
   private findRecordByRow(row: string[]): any {
     const records = this.segmentFilteredRecords(this.savedRecordObjects());
     switch (this.config?.key) {
@@ -22991,7 +23091,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         });
         break;
       case 'customerMaster':
-        this.formValues.set({ name: record.customer_name || '', code: record.customer_code || '', segment: record.segment_name || '', customerCategory: record.customer_category || '', contactId: record.contact_id ?? null, contactSource: record.contact_source ?? null, gstin: record.gstin || '', pan: record.pan || '', mobile: record.mobile || '', email: record.email || '', address: record.address || '', city: record.city || '', state: record.state || '', district: record.district || '', pincode: record.pincode || '', shippingAddress: record.shipping_address || '', paymentTerms: record.payment_term_name || '', creditLimit: record.credit_limit ?? 0, bankPayeeName: record.bank_payee_name || '', bankAccountNo: record.bank_account_no || '', bankIfscCode: record.bank_ifsc_code || '', bankName: record.bank_name || '', bankBranchName: record.bank_branch_name || '', gstins: this.normalizePartyGstinRows(record.gstins), status: cap(record.status || 'active') });
+        this.formValues.set({ name: record.customer_name || '', code: record.customer_code || '', segment: record.segment_name || '', customerCategory: record.customer_category || '', contactId: record.contact_id ?? null, contactSource: record.contact_source ?? null, gstin: record.gstin || '', pan: record.pan || '', mobile: record.mobile || '', email: record.email || '', address: record.address || '', city: record.city || '', state: record.state || '', district: record.district || '', pincode: record.pincode || '', shippingAddress: record.shipping_address || '', paymentTerms: record.payment_term_name || '', creditLimit: record.credit_limit ?? 0, bankPayeeName: record.bank_payee_name || '', bankAccountNo: record.bank_account_no || '', bankIfscCode: record.bank_ifsc_code || '', bankName: record.bank_name || '', bankBranchName: record.bank_branch_name || '', gstins: this.normalizePartyGstinRows(record.gstins), status: cap(record.status || 'active'), /* 324 */ isInternal: !!record.is_internal, region: record.region || '', /* 325 */ internalBranch: record.internal_branch || '' });
         this.selectedPartyContact.set({
           id: record.contact_id ?? undefined,
           name: record.customer_name || '',
@@ -24274,7 +24374,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       case 'vendorMaster':
         return { segment_id: selectedSegmentId, vendor_code: v['code'] || v['vendorCode'] || null, vendor_name: v['name'] || v['vendorName'] || '', segment_name: selectedSegmentName, vendor_category: v['vendorCategory'] || null, contact_id: v['contactId'] ?? null, contact_source: v['contactSource'] ?? null, gstin: v['gstin'] || null, pan: v['pan'] || null, mobile: v['mobile'] || null, email: v['email'] || null, address: v['address'] || null, city: v['city'] || null, state: v['state'] || null, district: v['district'] || null, pincode: v['pincode'] || null, payment_term_id: this.paymentTermBySelection(v['paymentTerms'])?.id ?? null, credit_limit: Number(v['creditLimit']) || 0, bank_payee_name: v['bankPayeeName'] || null, bank_account_no: v['bankAccountNo'] || null, bank_ifsc_code: v['bankIfscCode'] || null, bank_name: v['bankName'] || null, bank_branch_name: v['bankBranchName'] || null, gstins: v['gstins'] || [], status: lc(v['status']) };
       case 'customerMaster':
-        return { segment_id: selectedSegmentId, customer_code: v['code'] || v['customerCode'] || null, customer_name: v['name'] || v['customerName'] || '', segment_name: selectedSegmentName, customer_category: v['customerCategory'] || null, contact_id: v['contactId'] ?? null, contact_source: v['contactSource'] ?? null, gstin: v['gstin'] || null, pan: v['pan'] || null, mobile: v['mobile'] || null, email: v['email'] || null, address: v['address'] || null, city: v['city'] || null, state: v['state'] || null, district: v['district'] || null, pincode: v['pincode'] || null, shipping_address: v['shippingAddress'] || null, payment_term_id: this.paymentTermBySelection(v['paymentTerms'])?.id ?? null, credit_limit: Number(v['creditLimit']) || 0, bank_payee_name: v['bankPayeeName'] || null, bank_account_no: v['bankAccountNo'] || null, bank_ifsc_code: v['bankIfscCode'] || null, bank_name: v['bankName'] || null, bank_branch_name: v['bankBranchName'] || null, gstins: v['gstins'] || [], status: lc(v['status']) };
+        return { segment_id: selectedSegmentId, customer_code: v['code'] || v['customerCode'] || null, customer_name: v['name'] || v['customerName'] || '', segment_name: selectedSegmentName, customer_category: v['customerCategory'] || null, contact_id: v['contactId'] ?? null, contact_source: v['contactSource'] ?? null, gstin: v['gstin'] || null, pan: v['pan'] || null, mobile: v['mobile'] || null, email: v['email'] || null, address: v['address'] || null, city: v['city'] || null, state: v['state'] || null, district: v['district'] || null, pincode: v['pincode'] || null, shipping_address: v['shippingAddress'] || null, payment_term_id: this.paymentTermBySelection(v['paymentTerms'])?.id ?? null, credit_limit: Number(v['creditLimit']) || 0, bank_payee_name: v['bankPayeeName'] || null, bank_account_no: v['bankAccountNo'] || null, bank_ifsc_code: v['bankIfscCode'] || null, bank_name: v['bankName'] || null, bank_branch_name: v['bankBranchName'] || null, gstins: v['gstins'] || [], status: lc(v['status']), /* 324: Internal + Region (Dues List Region Wise) */ is_internal: !!v['isInternal'], region: v['isInternal'] ? (String(v['region'] ?? '').trim() || null) : null, /* 325 */ internal_branch: v['isInternal'] ? (String(v['internalBranch'] ?? '').trim() || null) : null };
       case 'channelPartnerMaster':
         return { segment_id: selectedSegmentId, partner_code: v['code'] || v['partnerCode'] || null, partner_name: v['name'] || v['partnerName'] || '', segment_name: selectedSegmentName, partner_category: v['partnerCategory'] || null, contact_id: v['contactId'] ?? null, contact_source: v['contactSource'] ?? null, gstin: v['gstin'] || null, pan: v['pan'] || null, mobile: v['mobile'] || null, email: v['email'] || null, address: v['address'] || null, city: v['city'] || null, state: v['state'] || null, district: v['district'] || null, pincode: v['pincode'] || null, payment_term_id: this.paymentTermBySelection(v['paymentTerms'])?.id ?? null, credit_limit: Number(v['creditLimit']) || 0, status: lc(v['status']) };
       case 'productServiceMaster': {
@@ -26380,6 +26480,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       case 'vendorMaster':
         return duplicate(r => same(r.vendor_name, payload['vendor_name']) || same(r.vendor_code, payload['vendor_code'])) ? 'Vendor already exists. Edit the existing row instead of adding duplicate.' : '';
       case 'customerMaster':
+        // 324: an Internal customer must have a Region.
+        if (payload['is_internal'] && !payload['region']) return 'Region is required for an Internal customer.';
+        // 325: Branch is required too.
+        if (payload['is_internal'] && !payload['internal_branch']) return 'Branch is required for an Internal customer.';
         return duplicate(r => same(r.customer_name, payload['customer_name']) || same(r.customer_code, payload['customer_code'])) ? 'Customer already exists. Edit the existing row instead of adding duplicate.' : '';
       case 'channelPartnerMaster':
         return duplicate(r => same(r.partner_name, payload['partner_name']) || same(r.partner_code, payload['partner_code'])) ? 'Channel Partner already exists. Edit the existing row instead of adding duplicate.' : '';
