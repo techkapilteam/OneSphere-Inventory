@@ -1146,9 +1146,10 @@
                 <tr>
                   <td class="text-center">
                     <div class="inventory-row-actions">
-                      <!-- 325 (user 2026-12-01): Edit enabled for Internal / Region / Branch only;
-                           the rest of a saved customer stays locked. -->
-                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit Region / Branch" (click)="openCustomerRegionEdit(row)"><i class="pi pi-pencil"></i></button>
+                      <!-- User 2026-12-01: Edit binds the saved customer into the main form above
+                           (Save becomes Update) instead of the Region / Branch popup. -->
+                      <!-- Previous (325): <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit Region / Branch" (click)="openCustomerRegionEdit(row)"><i class="pi pi-pencil"></i></button> -->
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" (click)="editCustomerFromGrid(row)"><i class="pi pi-pencil"></i></button>
                       @if (isAdmin()) {
                         <!-- Previous: <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit"><i class="pi pi-pencil"></i></button> -->
                         <!-- Previous: <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete"><i class="pi pi-trash"></i></button> -->
@@ -1185,7 +1186,7 @@
           <div class="erp-form-group">
             <label class="d-flex align-items-center gap-2" style="cursor: pointer;">
               <input type="checkbox" [checked]="customerRegionEditInternal()" (change)="setCustomerRegionEditInternal($any($event.target).checked)" />
-              <span>Internal Region/Branch</span>
+              <span>Internal</span>
             </label>
           </div>
           @if (customerRegionEditInternal()) {

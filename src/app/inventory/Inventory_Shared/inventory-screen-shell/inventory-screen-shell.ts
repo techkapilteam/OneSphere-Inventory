@@ -7721,9 +7721,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.collectFormField('contactSource', contact?.source ?? null);
       this.maybeAutoCode('name', contact?.name || '');
     }
-    // 324/325 (user 2026-12-01): in Customer Master, picking a name that is
-    // already a saved customer binds its Internal Region tick, Region and
-    // Branch (same values the grid Edit popup shows).
+       
     if (contact && this.config?.key === 'customerMaster') {
       this.bindSavedCustomerInternalRegion(contact);
     }
@@ -22475,6 +22473,17 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.customerRegionEditRegion.set(record.region || '');
     this.customerRegionEditBranch.set(record.internal_branch || '');
     this.customerRegionEditError.set('');
+  }
+
+  // User 2026-12-01: Customer Master grid Edit now binds the whole saved
+  // customer into the main form (editRecordByRow -> Save becomes Update)
+  // instead of opening the Region / Branch popup above.
+  editCustomerFromGrid(row: string[]): void {
+    this.customerRegionEditRecord.set(null);
+    this.editRecordByRow(row);
+    if (this.editingId() != null && typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   closeCustomerRegionEdit(): void {
