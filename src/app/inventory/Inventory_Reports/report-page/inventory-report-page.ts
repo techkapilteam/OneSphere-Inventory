@@ -454,7 +454,12 @@ export class InventoryReportPageComponent implements OnInit {
 
   readonly visibleColumns = computed(() => {
     const selected = this.visibleColumnKeys();
-    return this.report().columns.filter(column => selected.includes(column.key));
+    // Previous: return this.report().columns.filter(column => selected.includes(column.key));
+    // Dues List (user 2026-12-01): Region column hidden in the grid when
+    // Group by = Customer Wise or Branch Wise.
+    const hideRegion = this.report().key === 'duesList' && ['customer', 'branch'].includes(this.groupBy());
+    return this.report().columns.filter(column =>
+      selected.includes(column.key) && !(hideRegion && column.key === 'region'));
   });
 
   readonly filteredRows = computed(() => this.rows().filter(row => this.matchesActiveFilters(row)));
