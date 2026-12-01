@@ -11986,7 +11986,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const lineRate = rate ?? this.lineNumber(row, ['rate', 'list']);
     const lineDiscountPct = discountPct ?? this.lineNumber(row, ['disc', 'discount']);
     const lineGstPct = gstPct ?? this.transactionLineGstPercent(row);
-    const breakup = this.transactionLineTaxBreakup(qty, lineRate, lineDiscountPct, lineGstPct, rowIndex);
+    const breakup = this.transactionLineTaxBreakup(this.salesInvoiceBillingQty(row, qty), lineRate, lineDiscountPct, lineGstPct, rowIndex);
     return {
       gst_inclusive: breakup.gstIncluded,
       taxable_amount: this.roundLineAmount(breakup.taxableAmount),
@@ -12556,6 +12556,28 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     )) {
       this.trimLineSerialUnitsToCurrentQty(rowIndex);
     }
+  }
+
+  /**
+   * Sales Invoice line whose product nature is exactly "Service" (no stock).
+   * Service Bundle and Digital / Subscription are NOT included — they keep
+   * the normal Qty x Rate billing.
+   */
+  private salesInvoiceRowIsServiceLine(row: string[]): boolean {
+    const product = this.lineRowProduct(this.normalizeLineRow(row || []));
+    return !!product && !this.productTracksStock(product) && this.productNatureKey(product) === 'service';
+  }
+
+  /**
+   * Sales Invoice, Service line: Rate is the lump-sum price of the whole
+   * service (e.g. farm visit for a school, Rate 20,000) and Qty is only a
+   * head-count (20 students) — Qty does not multiply the Rate. Every SI
+   * amount calculation (grid Amount, footer, save payload) bills Service
+   * lines at a quantity of 1. Stock products are unchanged (Qty x Rate).
+   */
+  private salesInvoiceBillingQty(row: string[], qty: number): number {
+    if (this.config?.key !== 'salesInvoice' || !(qty > 0)) return qty;
+    return this.salesInvoiceRowIsServiceLine(row) ? 1 : qty;
   }
 
   setEntryLineYesNoCell(rowIndex: number, columnIndex: number, checked: boolean): void {
@@ -13411,7 +13433,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const amountIndex = this.amountColumnIndex();
     if (qtyIndex < 0 || rateIndex < 0 || amountIndex < 0) return null;
 
-    const qty = this.parseCurrency(row[qtyIndex]);
+    // Service line on SI: billed at qty 1 (Rate = whole-service price).
+    const qty = this.salesInvoiceBillingQty(row, this.parseCurrency(row[qtyIndex]));
     const rate = this.parseCurrency(row[rateIndex]);
     if (!Number.isFinite(qty) || !Number.isFinite(rate) || qty <= 0 || rate <= 0) return null;
 
@@ -13828,7 +13851,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const product = this.findProductBySelection(this.lineValue(row, ['product', 'item', 'sku']));
     if (!product) return null;
         // No stock hint for products that carry no stock (services, Service Bundles)
-    if ((product as any).tracks_inventory === false || (product as any).is_service === true) return null;
+    // productTracksStock() also catches a product whose product_type is
+    // 'Service' when the nature flags did not come through.
+    if (!this.productTracksStock(product)) return null;
     const variantText = this.lineValue(row, ['variant']);
     const variantId = variantText
       ? this.productVariantOptionObjects(product).find(option => this.productVariantOptionMatches(option, variantText))?.id ?? null
@@ -13917,7 +13942,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.activeSalesLineRows().forEach((row, index) => {
       const productName = this.lineValue(row, ['product', 'item', 'sku']);
       const product = this.findProductBySelection(productName);
-      if (!product) return;
+      // Service lines carry no stock — never part of the "Stock may go negative" check.
+      if (!product || !this.productTracksStock(product)) return;
       const variantText = this.lineValue(row, ['variant']);
       const variantId = variantText
         ? this.productVariantOptionObjects(product).find(option => this.productVariantOptionMatches(option, variantText))?.id ?? null
@@ -13989,7 +14015,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.activeSalesLineRows().forEach((row, index) => {
       const productName = this.lineValue(row, ['product', 'item', 'sku']);
       const product = this.findProductBySelection(productName);
-      if (!product) return;
+      // Service lines carry no stock — nothing to auto-transfer.
+      if (!product || !this.productTracksStock(product)) return;
       const variantText = this.lineValue(row, ['variant']);
       const { variant_id, variant_name } = this.resolveLineVariant(product, variantText);
       const resolvedAttr = this.resolveLineAttribute(product, variantText, this.transactionLineAttributeText(row, index));
@@ -14717,7 +14744,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
 
     if (amountIndex < 0 || qtyIndex < 0 || rateIndex < 0) return;
 
-    const qty = this.parseCurrency(row[qtyIndex]);
+    // Service line on SI: billed at qty 1 (Rate = whole-service price).
+    const qty = this.salesInvoiceBillingQty(row, this.parseCurrency(row[qtyIndex]));
     const rate = this.parseCurrency(row[rateIndex]);
     const discountPercent = discountIndex >= 0 ? this.parseCurrency(row[discountIndex]) : 0;
     const taxPercent = taxIndex >= 0 ? this.transactionLineGstPercent(row, this.config?.lineColumns?.[taxIndex]) : this.transactionLineGstPercent(row);
