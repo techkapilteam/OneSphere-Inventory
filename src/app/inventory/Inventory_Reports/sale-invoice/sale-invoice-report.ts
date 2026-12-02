@@ -342,6 +342,9 @@ export class SaleInvoiceReportComponent extends InventoryReportPageComponent imp
         ['CGST', 2], ['SGST', 2], ['IGST', 2], ['Other Charges', 1], ['Other Deductions', 1], ['Total Amount', 1]],
       rows,
       groupRowIndexes,
+      // Section headings (SALES / SALE RETURN / CANCEL) on one line across the row,
+      // same as Purchase Invoice Report (user 2026-12-02).
+      pdfSpanGroupHeadings: true,
       trailingTables: tax.length ? [
         {
           columns: ['CGST TAX', 'SGST TAX', 'IGST TAX',
@@ -372,8 +375,13 @@ export class SaleInvoiceReportComponent extends InventoryReportPageComponent imp
       pdfHeadFontSize: 7,
       // "Rate %", "Other Charges", "Other Deductions", "Total Amount" on one line each.
       pdfOneLinePercentHead: true,
-      pdfOneLineHeads: ['Other Charges', 'Other Deductions', 'Total Amount'],
-      pdfColumnWidths: { 0: 16, 1: 20, 2: 25, 3: 29, 4: 10, 5: 15, 6: 18, 7: 9.5, 9: 9.5, 11: 9.5, 13: 18, 14: 22, 15: 20 },
+      // 2026-12-02 (user, same as Purchase Invoice Report): Other Charges / Other Deductions
+      // keep the normal heading size and wrap to two lines in narrower columns; Date /
+      // Invoice wider; spare width goes to the auto-sized CGST / SGST / IGST Amount columns.
+      // Previous: pdfOneLineHeads: ['Other Charges', 'Other Deductions', 'Total Amount'],
+      // Previous: pdfColumnWidths: { 0: 16, 1: 20, 2: 25, 3: 29, 4: 10, 5: 15, 6: 18, 7: 9.5, 9: 9.5, 11: 9.5, 13: 18, 14: 22, 15: 20 },
+      pdfOneLineHeads: ['Total Amount'],
+      pdfColumnWidths: { 0: 19, 1: 24, 2: 25, 3: 29, 4: 10, 5: 15, 6: 18, 7: 9.5, 9: 9.5, 11: 9.5, 13: 14, 14: 16, 15: 20 },
       fileName: title
     };
   }

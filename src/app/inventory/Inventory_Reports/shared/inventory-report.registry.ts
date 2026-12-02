@@ -767,7 +767,8 @@ export const PURCHASE_INVOICE_REPORT: InventoryReportDefinition = phaseOneReport
 export const SALE_INVOICE_REPORT: InventoryReportDefinition = phaseOneReport({
   key: 'saleInvoice',
   slug: 'sale-invoice',
-  title: 'Sale Invoice',
+  // Previous: title: 'Sale Invoice' - renamed "Sale Invoice Report" (user 2026-12-02, like Purchase Invoice Report).
+  title: 'Sale Invoice Report',
   groupId: 'sales',
   endpoint: 'sales-invoice-register',
   icon: 'pi pi-receipt',
