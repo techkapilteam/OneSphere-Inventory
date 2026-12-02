@@ -64,6 +64,47 @@ export class InventoryPartyFormComponent {
     return this.partyKind === 'customer';
   }
 
+  // 324 (user 2026-12-01): Customer Master only - "Internal" checkbox; when
+  // ticked a mandatory "Region" text box shows (Dues List "Region Wise").
+  get showInternalRegion(): boolean {
+    return this.partyKind === 'customer' && !this.keyPrefix && this.nameCodeMode === 'formValues';
+  }
+
+  get isInternal(): boolean {
+    return !!this.host.formValues()['isInternal'];
+  }
+
+  setInternal(checked: boolean): void {
+    this.host.collectFormField('isInternal', checked);
+    // Unticking clears Region and Branch, so a non-internal customer keeps none.
+    // Previous: if (!checked) this.host.collectFormField('region', '');
+    if (!checked) {
+      this.host.collectFormField('region', '');
+      this.host.collectFormField('internalBranch', '');
+    }
+  }
+
+  // Regions already typed on other customers, offered as suggestions so the
+  // same spelling is reused (one region = one group in the Dues List).
+  get regionSuggestions(): string[] {
+    return this.savedValues('region');
+  }
+
+  // 325: same for Branch.
+  get branchSuggestions(): string[] {
+    return this.savedValues('internal_branch');
+  }
+
+  private savedValues(field: string): string[] {
+    const records: any[] = typeof this.host.savedRecordObjects === 'function' ? (this.host.savedRecordObjects() || []) : [];
+    const seen = new Map<string, string>();
+    records.forEach(r => {
+      const value = String(r?.[field] ?? '').trim();
+      if (value && !seen.has(value.toUpperCase())) seen.set(value.toUpperCase(), value);
+    });
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }
+
   pfx(field: string): string {
     return this.keyPrefix ? this.keyPrefix + field[0].toUpperCase() + field.slice(1) : field;
   }
