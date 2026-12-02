@@ -237,6 +237,22 @@ export interface PurchaseReportInvoice {
   items: PurchaseReportItem[];
 }
 
+/** Posted purchase return in the period (320 summary.returns[], 2026-12-02). */
+export interface PurchaseReportReturn {
+  returnDate: string | null;
+  returnNo: string;
+  /** Original PI number. */
+  invoiceNo: string | null;
+  supplier: string;
+  vendorGstin: string;
+  status: string;
+  roundOff: number;
+  otherCharges: number;
+  otherDeductions: number;
+  totalAmount: number;
+  items: PurchaseReportItem[];
+}
+
 export interface PurchaseReportTaxRow {
   gstRate: number;
   cgstRate: number;

@@ -117,6 +117,9 @@ export interface InventoryExportDocument {
   signatureBlock?: boolean;
     /** Rows (indexes in `rows`) that are group headers / subtotals: printed bold and shaded. */
   groupRowIndexes?: number[];
+  /** PDF only: group rows that carry text in the first cell only (section headings like
+   *  "PURCHASE RETURN") span the full table width, on one line (Purchase Invoice Report). */
+  pdfSpanGroupHeadings?: boolean;
   /** PDF only: print every body row of the main table in bold. */
   boldRows?: boolean;
   /** PDF only: body cells of these column indexes in bold 9pt (Vendor Payment Particulars). */
@@ -1000,7 +1003,18 @@ export class InventoryExportService {
     // Items grid scale: always full size when pdfFixedGridScale (Sales Invoice),
     // so a 19-line invoice's grid reads the same as a 4-line one.
     const gs = document.pdfFixedGridScale ? 1 : s;
-    const bodyRows: any[][] = document.rows.map(row => document.columns.map((_, index) => String(row[index] ?? '').replace(/₹/g, '').trim()));
+    // Previous: const bodyRows: any[][] = document.rows.map(row => document.columns.map((_, index) => String(row[index] ?? '').replace(/₹/g, '').trim()));
+    // pdfSpanGroupHeadings: a group row with text only in its first cell (section heading,
+    // e.g. "PURCHASE RETURN") spans the whole row, so it prints on one line instead of
+    // wrapping inside the narrow first column.
+    const bodyRows: any[][] = document.rows.map((row, rowIndex) => {
+      const cells = document.columns.map((_, index) => String(row[index] ?? '').replace(/₹/g, '').trim());
+      if (document.pdfSpanGroupHeadings && (document.groupRowIndexes || []).includes(rowIndex)
+        && cells[0] && cells.slice(1).every(cell => !cell)) {
+        return [{ content: cells[0], colSpan: document.columns.length }];
+      }
+      return cells;
+    });
     if (document.totalRow) {
       const span = this.totalRowSpan(document.totalRow, document.columns.length);
       bodyRows.push([{ content: document.totalRow[0], colSpan: span, styles: { halign: 'center' } }, ...document.totalRow.slice(span)]);

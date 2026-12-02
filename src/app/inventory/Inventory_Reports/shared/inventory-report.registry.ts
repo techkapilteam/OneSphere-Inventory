@@ -726,7 +726,8 @@ export const INVENTORY_REPORTS = INVENTORY_PHASE_1_REPORTS;
 export const PURCHASE_INVOICE_REPORT: InventoryReportDefinition = phaseOneReport({
   key: 'purchaseInvoice',
   slug: 'purchase-invoice',
-  title: 'Purchase Invoice',
+  // Previous: title: 'Purchase Invoice' - renamed "Purchase Invoice Report" (user 2026-12-02).
+  title: 'Purchase Invoice Report',
   groupId: 'purchase',
   endpoint: 'purchase-invoice-register',
   icon: 'pi pi-file-import',

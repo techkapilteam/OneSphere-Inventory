@@ -13,6 +13,8 @@ import { PURCHASE_INVOICE_REPORT } from '../shared/inventory-report.registry';
 import {
   InventoryReportsService,
   PurchaseReportInvoice,
+  PurchaseReportItem,
+  PurchaseReportReturn,
   PurchaseReportTaxRow
 } from '../shared/inventory-reports.service';
 
@@ -33,6 +35,14 @@ import {
 // PDF / Excel / Print keep the client layout: CGST / SGST / IGST grouped heads,
 // Date / Invoice / Vendor on an invoice's first line only, Total row, then the GST-rate
 // summary (Purchase / Cancels / Returns / Net) and the Grand Total box.
+//
+// 2026-12-02 (user): the PDF must also show the purchase cancel / return data item-wise,
+// not only in the summary. PDF / Excel / Print now print three sections, each with its
+// heading and Total line: PURCHASE (invoices not cancelled), PURCHASE RETURN (posted
+// purchase returns in the period, 320 summary.returns[]; Invoice = return no. with the
+// original PI in brackets) and PURCHASE CANCEL (cancelled invoices). The screen grid is
+// unchanged (PDF only, as asked).
+// Previous: one block of all invoice lines (cancelled ones included) and a single Total row.
 
 @Component({
   selector: 'app-purchase-invoice-report',
@@ -47,6 +57,9 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
 
   /** GST-rate summary from 320 (PDF / Excel only). */
   private readonly taxSummary = signal<PurchaseReportTaxRow[]>([]);
+
+  /** Posted purchase returns in the period from 320 (PDF / Excel only). */
+  private readonly purchaseReturns = signal<PurchaseReportReturn[]>([]);
 
   override ngOnInit(): void {
     this.setReport(PURCHASE_INVOICE_REPORT);
@@ -68,10 +81,11 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
         const invoices = (response.data as unknown as PurchaseReportInvoice[])
           .filter(inv => String(inv.status ?? '').toLowerCase() !== 'draft');
         const rows = invoices.flatMap((invoice, index) => this.linesOf(invoice, index));
-        const summary = (response.summary ?? {}) as unknown as { taxSummary?: PurchaseReportTaxRow[] };
+        const summary = (response.summary ?? {}) as unknown as { returns?: PurchaseReportReturn[]; taxSummary?: PurchaseReportTaxRow[] };
         this.rows.set(rows);
         this.summary.set({});
         this.taxSummary.set(Array.isArray(summary.taxSummary) ? summary.taxSummary : []);
+        this.purchaseReturns.set(Array.isArray(summary.returns) ? summary.returns : []);
         this.totalRecords.set(rows.length);
         this.loadedFromApi.set(true);
         this.infoMessage.set(response.message || 'Report generated from API data.');
@@ -81,6 +95,7 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
         this.rows.set([]);
         this.summary.set({});
         this.taxSummary.set([]);
+        this.purchaseReturns.set([]);
         this.totalRecords.set(0);
         this.loadedFromApi.set(false);
         this.infoMessage.set('');
@@ -151,6 +166,61 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
     return lines;
   }
 
+  /** PURCHASE RETURN section lines of one return (PDF / Excel only), same shape as linesOf. */
+  private returnLinesOf(r: PurchaseReportReturn, index: number): InventoryReportRow[] {
+    const n = (value: unknown) => Number(value) || 0;
+    const head: InventoryReportRow = {
+      invoiceKey: `PR-${r.returnNo}-${index}`,
+      invoiceDate: r.returnDate,
+      // Invoice column: return no., original PI in brackets.
+      invoiceNo: r.returnNo,
+      piNo: r.invoiceNo ?? '',
+      supplier: r.supplier,
+      vendor: [r.supplier, r.vendorGstin].map(v => String(v ?? '').trim()).filter(Boolean).join('-'),
+      status: r.status
+    };
+    const items: PurchaseReportItem[] = Array.isArray(r.items) ? r.items : [];
+    const lines: InventoryReportRow[] = items.map(item => ({
+      ...head,
+      itemDescription: [item.product, item.variant].map(v => String(v ?? '').trim()).filter(Boolean).join(' - '),
+      qty: n(item.qty),
+      price: n(item.price),
+      amount: n(item.amount),
+      cgstRate: n(item.cgstRate),
+      cgst: n(item.cgst),
+      sgstRate: n(item.sgstRate),
+      sgst: n(item.sgst),
+      igstRate: n(item.igstRate),
+      igst: n(item.igst),
+      otherCharges: 0,
+      otherDeductions: n(item.deduction),
+      totalAmount: n(item.total)
+    }));
+
+    const charges = n(r.otherCharges);
+    const deductions = n(r.otherDeductions);
+    if (charges || deductions) {
+      lines.push({
+        ...head,
+        qty: null, price: null, cgstRate: null, sgstRate: null, igstRate: null,
+        itemDescription: 'Round Off',
+        amount: null, cgst: null, sgst: null, igst: null,
+        otherCharges: charges,
+        otherDeductions: deductions,
+        totalAmount: charges - deductions
+      });
+    }
+
+    if (!lines.length) {
+      lines.push({
+        ...head, qty: null, price: null, cgstRate: null, sgstRate: null, igstRate: null, itemDescription: '',
+        amount: null, cgst: null, sgst: null, igst: null,
+        otherCharges: 0, otherDeductions: 0, totalAmount: n(r.totalAmount)
+      });
+    }
+    return lines;
+  }
+
   // ------------------------------------------------------------------ export
 
   override exportExcel(): void {
@@ -174,36 +244,59 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
     if (!lines.length) return null;
 
     const n = (value: unknown) => Number(value) || 0;
-    const t = { amount: 0, cgst: 0, sgst: 0, igst: 0, otherCharges: 0, otherDeductions: 0, total: 0 };
+    const isCancelled = (l: InventoryReportRow) => String(l['status'] ?? '').toLowerCase() === 'cancelled';
+
+    // Sections like the client's old print: PURCHASE / PURCHASE RETURN / PURCHASE CANCEL.
+    // Previous: all lines (cancelled included) in one block with one Total row.
+    const sections: Array<[string, InventoryReportRow[]]> = [
+      ['PURCHASE', lines.filter(l => !isCancelled(l))],
+      ['PURCHASE RETURN', this.purchaseReturns().flatMap((r, i) => this.returnLinesOf(r, i))],
+      ['PURCHASE CANCEL', lines.filter(isCancelled)]
+    ];
+
     const rows: string[][] = [];
-    let previousKey: unknown = null;
-    for (const l of lines) {
-      const first = l['invoiceKey'] !== previousKey;
-      previousKey = l['invoiceKey'];
-      const invoiceNo = String(l['invoiceNo'] ?? '');
-      const piNo = String(l['piNo'] ?? '');
-      rows.push([
-        first ? this.pdfDate(l['invoiceDate']) : '',
-        first ? (piNo && piNo !== invoiceNo ? `${invoiceNo}\n(${piNo})` : invoiceNo) : '',
-        first ? String(l['vendor'] ?? '') : '',
-        String(l['itemDescription'] ?? ''),
-        this.num(l['qty']),
-        this.amt(l['price']),
-        this.amt(l['amount']),
-        this.num(l['cgstRate']), this.amt(l['cgst']),
-        this.num(l['sgstRate']), this.amt(l['sgst']),
-        this.num(l['igstRate']), this.amt(l['igst']),
-        this.amt(l['otherCharges'], true),
-        this.amt(l['otherDeductions'], true),
-        this.amt(l['totalAmount'])
-      ]);
-      t.amount += n(l['amount']);
-      t.cgst += n(l['cgst']);
-      t.sgst += n(l['sgst']);
-      t.igst += n(l['igst']);
-      t.otherCharges += n(l['otherCharges']);
-      t.otherDeductions += n(l['otherDeductions']);
-      t.total += n(l['totalAmount']);
+    const groupRowIndexes: number[] = [];
+    const width = 16;
+    for (const [section, sectionLines] of sections) {
+      if (!sectionLines.length) continue;
+
+      groupRowIndexes.push(rows.length);
+      rows.push([section, ...Array(width - 1).fill('')]);
+
+      const t = { amount: 0, cgst: 0, sgst: 0, igst: 0, otherCharges: 0, otherDeductions: 0, total: 0 };
+      let previousKey: unknown = null;
+      for (const l of sectionLines) {
+        const first = l['invoiceKey'] !== previousKey;
+        previousKey = l['invoiceKey'];
+        const invoiceNo = String(l['invoiceNo'] ?? '');
+        const piNo = String(l['piNo'] ?? '');
+        rows.push([
+          first ? this.pdfDate(l['invoiceDate']) : '',
+          first ? (piNo && piNo !== invoiceNo ? `${invoiceNo}\n(${piNo})` : invoiceNo) : '',
+          first ? String(l['vendor'] ?? '') : '',
+          String(l['itemDescription'] ?? ''),
+          this.num(l['qty']),
+          this.amt(l['price']),
+          this.amt(l['amount']),
+          this.num(l['cgstRate']), this.amt(l['cgst']),
+          this.num(l['sgstRate']), this.amt(l['sgst']),
+          this.num(l['igstRate']), this.amt(l['igst']),
+          this.amt(l['otherCharges'], true),
+          this.amt(l['otherDeductions'], true),
+          this.amt(l['totalAmount'])
+        ]);
+        t.amount += n(l['amount']);
+        t.cgst += n(l['cgst']);
+        t.sgst += n(l['sgst']);
+        t.igst += n(l['igst']);
+        t.otherCharges += n(l['otherCharges']);
+        t.otherDeductions += n(l['otherDeductions']);
+        t.total += n(l['totalAmount']);
+      }
+
+      groupRowIndexes.push(rows.length);
+      rows.push(['Total', '', '', '', '', '', this.amt(t.amount), '', this.amt(t.cgst), '', this.amt(t.sgst), '', this.amt(t.igst),
+        this.amt(t.otherCharges, true), this.amt(t.otherDeductions, true), this.amt(t.total)]);
     }
 
     const tax = this.taxSummary();
@@ -228,8 +321,11 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
       columnGroups: [['Date', 1], ['Invoice', 1], ['Vendor/Direct Sale', 1], ['Item Description', 1], ['Qty.', 1], ['Price', 1], ['Amount', 1],
         ['CGST', 2], ['SGST', 2], ['IGST', 2], ['Other Charges', 1], ['Other Deductions', 1], ['Total Amount', 1]],
       rows,
-      totalRow: ['Total', '', '', '', '', '', this.amt(t.amount), '', this.amt(t.cgst), '', this.amt(t.sgst), '', this.amt(t.igst),
-        this.amt(t.otherCharges, true), this.amt(t.otherDeductions, true), this.amt(t.total)],
+      // Previous: totalRow: ['Total', ... t.total] - one Total for all lines; each section now has its own.
+      groupRowIndexes,
+      // Section headings (PURCHASE / PURCHASE RETURN / PURCHASE CANCEL) on one line across
+      // the row - user 2026-12-02: "PURCHASE RETURN" wrapped in the Date column.
+      pdfSpanGroupHeadings: true,
       trailingTables: tax.length ? [
         {
           columns: ['CGST', 'SGST', 'IGST',
@@ -260,8 +356,16 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
       pdfHeadFontSize: 7,
       // "Rate %", "Other Charges", "Other Deductions", "Total Amount" on one line each.
       pdfOneLinePercentHead: true,
-      pdfOneLineHeads: ['Other Charges', 'Other Deductions', 'Total Amount'],
-      pdfColumnWidths: { 0: 16, 1: 20, 2: 25, 3: 29, 4: 10, 5: 15, 6: 18, 7: 9.5, 9: 9.5, 11: 9.5, 13: 18, 14: 22, 15: 20 },
+      // 2026-12-02 (user): Other Charges / Other Deductions keep the normal heading size in
+      // their narrower columns - they wrap to two lines ("Other / Charges") instead of
+      // shrinking. Previous: ['Other Charges', 'Other Deductions', 'Total Amount'].
+      pdfOneLineHeads: ['Total Amount'],
+      // 2026-12-02 (user): Date / Invoice wider (date and PI no. no longer break, section
+      // headings PURCHASE / PURCHASE RETURN fit), Other Charges / Other Deductions narrower
+      // (their headings wrap to two lines at the normal size); the spare width goes to the auto-sized
+      // CGST / SGST / IGST Amount columns so bold totals don't wrap.
+      // Previous: { 0: 16, 1: 20, 2: 25, 3: 29, 4: 10, 5: 15, 6: 18, 7: 9.5, 9: 9.5, 11: 9.5, 13: 18, 14: 22, 15: 20 }
+      pdfColumnWidths: { 0: 19, 1: 24, 2: 25, 3: 29, 4: 10, 5: 15, 6: 18, 7: 9.5, 9: 9.5, 11: 9.5, 13: 14, 14: 16, 15: 20 },
       fileName: title
     };
   }
