@@ -900,7 +900,8 @@ export class InventoryReportPageComponent implements OnInit {
   //  Customer Wise - Customer Name | Invoice | Invoice Date | Total Amount | Due Amount | Due Days | Lead Name;
   //                  customer name as the group heading, "Total:" per customer.
   //  Branch Wise   - Invoice No | Customer Name | Invoice Date | Total Amount | Due Amount | Agent Name | Lead Name;
-  //                  "BRANCH NAME : x" heading, "Amount :" (due) per branch, "Total Amount :" at the end.
+  //                  "BRANCH NAME : x" heading, "Total:" (Total + Due) per branch, "Grand Total:" at the end
+  //                  (12-02: was "Amount :" due-only / "Total Amount :").
   // Agent Name is printed blank - no agent is captured on the Sales Invoice.
   //  Region Wise (324) - same as Branch Wise with "REGION NAME : x" headings.
   private duesListExportDocument(groupKey: 'customer' | 'branch' | 'region', asOn: Date | null): InventoryExportDocument {
@@ -926,22 +927,43 @@ export class InventoryReportPageComponent implements OnInit {
       // Previous: rows.push(columns.map((_, index) => index === 0 ? (customerWise ? group.label : `BRANCH NAME : ${group.label}`) : ''));
       const heading = customerWise ? group.label : `${groupKey === 'region' ? 'REGION NAME' : 'BRANCH NAME'} : ${group.label}`;
       rows.push(columns.map((_, index) => index === 0 ? heading : ''));
-      group.rows.forEach(row => rows.push(customerWise
-        ? ['', text(row['invoiceNo']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
-           money(this.numberValue(row['dueAmount'])), text(row['ageDays']), text(row['leadName'])]
-        : [text(row['invoiceNo']), text(row['customer']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
-           money(this.numberValue(row['dueAmount'])), '', text(row['leadName'])]));
-      groupRowIndexes.push(rows.length);
-      rows.push(customerWise
-        ? ['', '', 'Total:', money(sumOf(group.rows, 'totalAmount')), money(sumOf(group.rows, 'dueAmount')), '', '']
-        : ['', '', '', 'Amount :', money(sumOf(group.rows, 'dueAmount')), '', '']);
+      if (customerWise) {
+        group.rows.forEach(row => rows.push(
+          ['', text(row['invoiceNo']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
+           money(this.numberValue(row['dueAmount'])), text(row['ageDays']), text(row['leadName'])]));
+        groupRowIndexes.push(rows.length);
+        rows.push(['', '', 'Total:', money(sumOf(group.rows, 'totalAmount')), money(sumOf(group.rows, 'dueAmount')), '', '']);
+        return;
+      }
+      // Previous (Branch / Region Wise): every invoice row with its customer name, then one
+      // ['', '', '', 'Amount :', <due sum>] line per branch.
+      // User 2026-12-02: like Customer Wise - inside each branch / region, every customer
+      // name as a sub-heading, its invoices, then "Total:" (Total + Due); then the
+      // branch / region total.
+      const byCustomer = new Map<string, InventoryReportRow[]>();
+      group.rows.forEach(row => {
+        const name = text(row['customer']);
+        byCustomer.set(name, [...(byCustomer.get(name) ?? []), row]);
+      });
+      [...byCustomer.entries()]
+        .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+        .forEach(([name, customerRows]) => {
+          groupRowIndexes.push(rows.length);
+          rows.push(['', name, '', '', '', '', '']);
+          customerRows.forEach(row => rows.push(
+            [text(row['invoiceNo']), '', pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
+             money(this.numberValue(row['dueAmount'])), '', text(row['leadName'])]));
+          groupRowIndexes.push(rows.length);
+          rows.push(['', '', 'Total:', money(sumOf(customerRows, 'totalAmount')), money(sumOf(customerRows, 'dueAmount')), '', '']);
+        });
+      // Previous: a "Branch Total:" / "Region Total:" line here - removed (user 2026-12-02,
+      // not needed; customer Totals + Grand Total only).
     });
 
     if (rows.length) {
       groupRowIndexes.push(rows.length);
-      rows.push(customerWise
-        ? ['', '', 'Grand Total:', money(sumOf(allRows, 'totalAmount')), money(sumOf(allRows, 'dueAmount')), '', '']
-        : ['', '', '', 'Total Amount :', money(sumOf(allRows, 'dueAmount')), '', '']);
+      // Previous: customerWise ? [..'Grand Total:'..] : ['', '', '', 'Total Amount :', money(sumOf(allRows, 'dueAmount')), '', '']
+      rows.push(['', '', 'Grand Total:', money(sumOf(allRows, 'totalAmount')), money(sumOf(allRows, 'dueAmount')), '', '']);
     }
 
     // Previous: const title = customerWise ? 'Customer Wise Dues List' : 'Branch Wise Dues List';
