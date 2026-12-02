@@ -207,3 +207,10 @@
     width: 100%;
   }
 }
+
+// Ship-to address in the Generate popup: wrap long addresses instead of widening the table.
+.ewb-ship-to {
+  white-space: normal;
+  min-width: 180px;
+  max-width: 320px;
+}

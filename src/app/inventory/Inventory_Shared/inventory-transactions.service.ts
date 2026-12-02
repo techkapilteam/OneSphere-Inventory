@@ -3,6 +3,12 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
 import { ApiResponse } from './inventory-config.service';
 import { currentAccessToken } from '../../core/host/host-bridge';
+import {
+  EWayBillGenerateRequest,
+  EWayBillPrint,
+  EWayBillRow,
+  TransportMode
+} from '../Inventory_Transactions/e-way-bill/e-way-bill.models';
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
@@ -2256,6 +2262,116 @@ export class InventoryTransactionsService {
     const params = new HttpParams().set('companyCode', companyCode).set('companyName', companyName);
     return this.http.get<ApiResponse<EInvoicePrint>>(
       this.salesUrl(`e-invoices/${invoiceId}/print`), { headers: this.headers(), params });
+  }
+
+  // ── E-Way Bill (by IRN) ─────────────────────────────────────────────────────
+  // Rows come from Delivery Challans with Transport Details, matched to their Sales
+  // Invoice (so_number) and its IRN. "New" = no generated e-way bill yet, "Old" =
+  // generated / cancelled. Codes from the API: trans mode 1-4, vehicle type R / O.
+
+  private static readonly ewbModes: Record<string, TransportMode> = { '1': 'Road', '2': 'Rail', '3': 'Air', '4': 'Ship' };
+
+  private normEWayBill(r: any): EWayBillRow {
+    const mode = String(r?.transMode ?? r?.trans_mode ?? '');
+    const vehicleType = String(r?.vehicleType ?? r?.vehicle_type ?? '').toUpperCase();
+    const status = String(r?.status || 'pending').toLowerCase();
+    return {
+      invoice_id: Number(r?.invoiceId ?? r?.invoice_id ?? 0),
+      invoice_no: r?.invoiceNo || r?.invoice_no || '',
+      invoice_date: r?.invoiceDate || r?.invoice_date || '',
+      dc_id: r?.dcId ?? r?.dc_id ?? null,
+      dc_number: r?.dcNumber || r?.dc_number || null,
+      dc_date: r?.dcDate || r?.dc_date || null,
+      so_number: r?.soNumber || r?.so_number || null,
+      customer_name: r?.customerName || r?.customer_name || '',
+      customer_gstin: r?.customerGstin || r?.customer_gstin || null,
+      to_place: r?.toPlace || r?.to_place || '',
+      to_state: r?.toState || r?.to_state || '',
+      to_pincode: r?.toPincode || r?.to_pincode || '',
+      to_address: r?.toAddress || r?.to_address || '',
+      total_amount: Number(r?.totalAmount ?? r?.total_amount ?? 0) || 0,
+      irn: r?.irn || null,
+      has_goods: !!(r?.hasGoods ?? r?.has_goods),
+      distance_km: Number(r?.distanceKm ?? r?.distance_km ?? 0) || 0,
+      driver_name: r?.driverName || r?.driver_name || null,
+      vehicle_name: r?.vehicleName || r?.vehicle_name || null,
+      ewb_no: r?.ewbNo || r?.ewb_no || null,
+      ewb_date: r?.ewbDate || r?.ewb_date || null,
+      valid_upto: r?.ewbValidTill || r?.ewb_valid_till || null,
+      transport_mode: InventoryTransactionsService.ewbModes[mode] ?? null,
+      vehicle_type: vehicleType === 'O' ? 'ODC' : vehicleType === 'R' ? 'Regular' : null,
+      vehicle_no: r?.vehicleNo || r?.vehicle_no || null,
+      transporter_id: r?.transporterId || r?.transporter_id || null,
+      transporter_name: r?.transporterName || r?.transporter_name || null,
+      transport_doc_no: r?.transDocNo || r?.trans_doc_no || null,
+      transport_doc_date: r?.transDocDate || r?.trans_doc_date || null,
+      status: (['pending', 'generated', 'cancelled', 'failed'].includes(status) ? status : 'pending') as EWayBillRow['status'],
+      error_message: r?.errorMessage || r?.error_message || null,
+      cancel_reason: r?.cancelReason || r?.cancel_reason || null,
+      cancelled_on: r?.cancelledAt || r?.cancelled_at || null
+    };
+  }
+
+  /** Lists the login company's (sessionStorage companyId) e-way bills of the login branch (sessionStorage branchId). */
+  getEWayBills(filters: { type: 'New' | 'Old'; fromDate: string; toDate: string }): Observable<ApiResponse<EWayBillRow[]>> {
+    let params = new HttpParams()
+      .set('type', filters.type)
+      .set('fromDate', filters.fromDate)
+      .set('toDate', filters.toDate);
+    const companyId = Number(sessionStorage.getItem('companyId') || 0);
+    const branchId = Number(sessionStorage.getItem('branchId') || 0);
+    if (companyId > 0) params = params.set('companyId', companyId);
+    if (branchId > 0) params = params.set('branchId', branchId);
+    return this.mapArray(
+      this.http.get<ApiResponse<any[]>>(this.salesUrl('e-way-bills'), { headers: this.headers(), params }),
+      r => this.normEWayBill(r)
+    );
+  }
+
+  /** Per-invoice results the generate API sends back with a 500 (some invoices failed). */
+  eWayBillErrorRows(err: any): EWayBillRow[] {
+    const data = err?.error?.data;
+    return Array.isArray(data) ? data.map((r: any) => this.normEWayBill(r)) : [];
+  }
+
+  /**
+   * Generates the e-way bill from each invoice's IRN (Alankit). The same transport
+   * (Part-B) goes to every selected invoice, each with its own distance. When any
+   * invoice fails the API answers 500 with the per-invoice results in error.data.
+   */
+  generateEWayBills(request: EWayBillGenerateRequest): Observable<ApiResponse<EWayBillRow[]>> {
+    const { companyCode, companyName } = this.loginCompany();
+    const t = request.transport;
+    const transMode = Object.keys(InventoryTransactionsService.ewbModes)
+      .find(k => InventoryTransactionsService.ewbModes[k] === t.transport_mode) ?? '1';
+    const vehicleType = t.vehicle_type === 'ODC' ? 'O' : 'R';
+    const invoices = request.invoices.map(i => ({
+      invoiceId: i.invoice_id,
+      distance: i.distance_km,
+      transMode,
+      vehicleNo: t.vehicle_no || null,
+      vehicleType,
+      transporterId: t.transporter_id || null,
+      transporterName: t.transporter_name || null,
+      transDocNo: t.transport_doc_no || null,
+      transDocDate: t.transport_doc_date || null
+    }));
+    return this.mapArray(
+      this.http.post<ApiResponse<any[]>>(
+        this.salesUrl('e-way-bills/generate'),
+        { companyCode, companyName, invoices },
+        { headers: this.headers() }
+      ),
+      r => this.normEWayBill(r)
+    );
+  }
+
+  /** Printable e-way bill (Part-A slip / full e-Way Bill with goods) of a generated e-way bill. */
+  getEWayBillPrint(invoiceId: number): Observable<ApiResponse<EWayBillPrint>> {
+    const { companyCode, companyName } = this.loginCompany();
+    const params = new HttpParams().set('companyCode', companyCode).set('companyName', companyName);
+    return this.http.get<ApiResponse<EWayBillPrint>>(
+      this.salesUrl(`e-way-bills/${invoiceId}/print`), { headers: this.headers(), params });
   }
 
   private loginCompany(): { companyCode: string; companyName: string } {

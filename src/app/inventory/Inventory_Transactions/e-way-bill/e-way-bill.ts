@@ -5,15 +5,16 @@ import { FormsModule } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
 import { attachInventorySaveToast } from '../../Inventory_Shared/inventory-save-toast/inventory-save-toast.component';
+import { InventoryTransactionsService } from '../../Inventory_Shared/inventory-transactions.service';
+import { EWayBillPrintMode, InventoryEWayBillPrintComponent } from './e-way-bill-print';
 import {
   EWAY_BILL_THRESHOLD,
-  EWayBillMockService,
   EWayBillRow,
   EWayBillTransport,
   TransportMode,
   VehicleType,
   canCancel
-} from './e-way-bill.mock';
+} from './e-way-bill.models';
 
 type EWayBillType = 'New' | 'Old';
 
@@ -22,22 +23,23 @@ const VEHICLE_NO_RE = /^[A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}$|^TMP[A-Z0-9]{4,12}
 const GSTIN_RE = /^[0-9]{2}[0-9A-Z]{13}$/;
 
 // Sales > E-Way Bill. Same layout as the E-Invoice screen:
-//   - New: Sales Invoices without an e-way bill. Invoices above ₹50,000 can be
-//     ticked; "Generate E-Way Bill" opens a dialog for the transport details
+//   - New: Delivery Challans (with Transport Details) whose Sales Invoice has no
+//     e-way bill yet. Invoices above ₹50,000 that have an IRN and goods lines can
+//     be ticked; "Generate E-Way Bill" opens a dialog for the transport details
 //     (Part-B) and the distance of each invoice, then generates them together.
 //   - Old: e-way bills already generated (or cancelled), with EWB No, date,
-//     Valid Upto and vehicle. View shows the full details; Cancel is offered
-//     within 24 hours of generation.
-// FRONT-END ONLY for now: data comes from EWayBillMockService (in memory).
+//     Valid Upto and vehicle. View shows the Part-A slip, View with Details the full e-Way Bill with goods (e-way-bill-print.ts). Cancel stays hidden
+//     until the backend has a cancel API (EWAY_BILL_CANCEL_ENABLED).
+// Data: GET / POST /inventory/sales/e-way-bills through InventoryTransactionsService.
 @Component({
   selector: 'app-inventory-e-way-bill',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgSelectModule, DatePickerModule],
+  imports: [CommonModule, FormsModule, NgSelectModule, DatePickerModule, InventoryEWayBillPrintComponent],
   templateUrl: './e-way-bill.html',
   styleUrl: './e-way-bill.scss'
 })
 export class InventoryEWayBillComponent {
-  private readonly ewb = inject(EWayBillMockService);
+  private readonly ewb = inject(InventoryTransactionsService);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly threshold = EWAY_BILL_THRESHOLD;
@@ -80,6 +82,7 @@ export class InventoryEWayBillComponent {
 
   // View / cancel dialogs
   readonly viewRow = signal<EWayBillRow | null>(null);
+  readonly viewMode = signal<EWayBillPrintMode>('slip');
   readonly cancelRow = signal<EWayBillRow | null>(null);
   readonly cancelling = signal(false);
   readonly cancelError = signal('');
@@ -201,12 +204,15 @@ export class InventoryEWayBillComponent {
   // ── Selection ──────────────────────────────────────────────────────────────
 
   canSelect(row: EWayBillRow): boolean {
-    return this.isNew() && row.invoice_id > 0 && !row.ewb_no && row.total_amount > this.threshold;
+    return this.isNew() && row.invoice_id > 0 && !row.ewb_no && !!row.irn && row.has_goods
+      && row.total_amount > this.threshold;
   }
 
   selectTitle(row: EWayBillRow): string {
     if (this.canSelect(row)) return 'Select';
     if (row.ewb_no) return 'E-way bill already generated';
+    if (!row.irn) return 'Generate the e-invoice (IRN) first';
+    if (!row.has_goods) return 'Service-only invoice: no e-way bill';
     return 'E-way bill is required only above ₹50,000';
   }
 
@@ -236,6 +242,15 @@ export class InventoryEWayBillComponent {
     for (const r of this.selectedRows()) distances[r.invoice_id] = r.distance_km || null;
     this.distances.set(distances);
     this.transport = this.emptyTransport();
+    // Pre-fill from the Delivery Challan's Transport Details (or the last failed attempt).
+    const first = this.selectedRows()[0];
+    if (first) {
+      if (first.transport_mode) this.transport.transport_mode = first.transport_mode;
+      if (first.vehicle_type) this.transport.vehicle_type = first.vehicle_type;
+      this.onVehicleNoChange(first.vehicle_no || '');
+      this.transport.transporter_id = first.transporter_id || '';
+      this.transport.transporter_name = first.transporter_name || '';
+    }
     this.transportDocDate = null;
     this.generateError.set('');
     this.generateOpen.set(true);
@@ -306,6 +321,14 @@ export class InventoryEWayBillComponent {
         },
         error: err => {
           this.generating.set(false);
+          // 500 with per-invoice results: some may have been generated, so close and refresh.
+          const results = this.ewb.eWayBillErrorRows(err);
+          if (results.some(r => r.status === 'generated')) {
+            this.generateOpen.set(false);
+            this.raiseError(err?.error?.message || 'Some e-way bills failed.');
+            this.reload();
+            return;
+          }
           this.generateError.set(err?.error?.message || 'E-way bill generation failed.');
         }
       });
@@ -329,11 +352,23 @@ export class InventoryEWayBillComponent {
       if (t.vehicle_no && !VEHICLE_NO_RE.test(t.vehicle_no)) {
         return 'Vehicle No format is not valid (e.g. TS09UB4521).';
       }
-    } else {
-      if (!t.transport_doc_no.trim()) return `Transport Doc No is required for ${t.transport_mode}.`;
-      if (!this.transportDocDate) return `Transport Doc Date is required for ${t.transport_mode}.`;
     }
+    // Transport Doc No / Date fields are commented out in the popup (e-way-bill.html), so this check is off too.
+    // else {
+    //   if (!t.transport_doc_no.trim()) return `Transport Doc No is required for ${t.transport_mode}.`;
+    //   if (!this.transportDocDate) return `Transport Doc Date is required for ${t.transport_mode}.`;
+    // }
     return '';
+  }
+
+  /** Full ship-to text: address, city, state - pincode (empty parts skipped). */
+  shipToAddress(row: EWayBillRow): string {
+    const parts = [row.to_address, row.to_place, row.to_state]
+      .map(p => (p || '').trim())
+      .filter((p, i, all) => p && all.indexOf(p) === i);
+    const text = parts.join(', ');
+    const pin = (row.to_pincode || '').trim();
+    return pin ? (text ? `${text} - ${pin}` : pin) : (text || '-');
   }
 
   private emptyTransport(): EWayBillTransport {
@@ -350,7 +385,9 @@ export class InventoryEWayBillComponent {
 
   // ── View / Cancel (Old) ────────────────────────────────────────────────────
 
-  openView(row: EWayBillRow): void {
+  /** View = Part-A slip; View with Details = full e-Way Bill with goods. */
+  openView(row: EWayBillRow, mode: EWayBillPrintMode = 'slip'): void {
+    this.viewMode.set(mode);
     this.viewRow.set(row);
   }
 
@@ -385,22 +422,8 @@ export class InventoryEWayBillComponent {
       this.cancelError.set('Enter remarks when the reason is Others.');
       return;
     }
-    this.cancelling.set(true);
-    this.ewb.cancelEWayBill(row.invoice_id, this.cancelReason, this.cancelRemarks.trim())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: res => {
-          this.cancelling.set(false);
-          this.cancelRow.set(null);
-          this.viewRow.set(null);
-          this.raiseMessage(res.message);
-          this.reload();
-        },
-        error: err => {
-          this.cancelling.set(false);
-          this.cancelError.set(err?.error?.message || 'Unable to cancel the e-way bill.');
-        }
-      });
+    // No cancel API yet (canCancel() keeps this dialog closed until there is one).
+    this.cancelError.set('Cancelling an e-way bill is not available yet.');
   }
 
   // ── Paging ─────────────────────────────────────────────────────────────────
