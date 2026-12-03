@@ -159,13 +159,21 @@ export class NavigationService {
                 { id: 'purchase-order-register', name: 'Purchase Order Register', route: '/dashboard/inventory/reports/purchase-order-register', group: 'Purchase Reports' },
                 { id: 'grn-register', name: 'GRN Register', route: '/dashboard/inventory/reports/grn-register', group: 'Purchase Reports' },
                 { id: 'purchase-invoice-register', name: 'Purchase Invoice Register', route: '/dashboard/inventory/reports/purchase-invoice-register', group: 'Purchase Reports' },
+                // Purchase Invoice: client item-wise "Purchase Report" format (SP 320), separate from the register.
+                // Previous name: 'Purchase Invoice' (renamed 2026-12-02).
+                { id: 'purchase-invoice', name: 'Purchase Invoice Report', route: '/dashboard/inventory/reports/purchase-invoice', group: 'Purchase Reports' },
                 { id: 'sales-order-register', name: 'Sales Order Register', route: '/dashboard/inventory/reports/sales-order-register', group: 'Sales Reports' },
                 { id: 'delivery-challan-register', name: 'Delivery Challan Register', route: '/dashboard/inventory/reports/delivery-challan-register', group: 'Sales Reports' },
                 { id: 'sales-invoice-register', name: 'Sale Invoice Register', route: '/dashboard/inventory/reports/sales-invoice-register', group: 'Sales Reports' },
+                // Sale Invoice: client "Sales Report" format, item-wise (2026-11-28).
+                // Previous name: 'Sale Invoice' (renamed 2026-12-02).
+                { id: 'sale-invoice', name: 'Sale Invoice Report', route: '/dashboard/inventory/reports/sale-invoice', group: 'Sales Reports' },
                 { id: 'dues-list', name: 'Dues List Report', route: '/dashboard/inventory/reports/dues-list', group: 'Customer & Supplier Reports' },
                 { id: 'productwise-dues', name: 'Product-wise Dues List', route: '/dashboard/inventory/reports/productwise-dues', group: 'Customer & Supplier Reports' },
                 { id: 'collection-report', name: 'Collection Report', route: '/dashboard/inventory/reports/collection-report', group: 'Customer & Supplier Reports' },
                 { id: 'hsn-summary', name: 'HSN/SAC Summary Report', route: '/dashboard/inventory/reports/hsn-summary', group: 'GST & Compliance Reports' },
+                // GST Report: Sale Invoice / Purchase Invoice / Cancel-Return GST (2026-11-30).
+                { id: 'gst-report', name: 'GST Report', route: '/dashboard/inventory/reports/gst-report', group: 'GST & Compliance Reports' },
                 { id: 'batch-serial-expiry', name: 'Batch / Serial / Expiry Report', route: '/dashboard/inventory/reports/batch-serial-expiry', group: 'Batch / Serial / Expiry Reports' },
                 { id: 'product-profitability', name: 'Product Profitability Report', route: '/dashboard/inventory/reports/product-profitability', group: 'Costing & Profitability Reports' },
                 { id: 'low-stock-alert', name: 'Low Stock Alert Report', route: '/dashboard/inventory/reports/low-stock-alert', group: 'Alert & Exception Reports' },

@@ -60,6 +60,41 @@
         <label class="erp-label">{{ partyLabel }} Category</label>
         <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="categoryOptions" [searchable]="true" [clearable]="true" [ngModel]="host.formValues()[categoryKey()] || ''" (ngModelChange)="host.collectFormField(categoryKey(), $event)" [placeholder]="'Select ' + partyLabel + ' Category'"></ng-select>
       </div>
+      <!-- 324: Customer Master - Internal flag; Region (mandatory) shows when ticked. Used by Dues List "Region Wise". -->
+      @if (showInternalRegion) {
+        <div class="erp-form-group">
+          <label class="erp-label">Internal</label>
+          <label class="d-flex align-items-center gap-2" style="min-height: 34px; cursor: pointer;">
+            <input type="checkbox" [checked]="isInternal" (change)="setInternal($any($event.target).checked)" />
+            <span>Internal</span>
+          </label>
+        </div>
+        @if (isInternal) {
+          <div class="erp-form-group">
+            <label class="erp-label">Region <span class="text-danger">*</span></label>
+            <input class="erp-input" type="text" maxlength="100" list="inv-customer-region-list" autocomplete="off"
+                   [ngModel]="host.formValues()['region'] || ''" (ngModelChange)="host.collectFormField('region', $event)"
+                   placeholder="Type region, e.g. Hyderabad" />
+            <datalist id="inv-customer-region-list">
+              @for (region of regionSuggestions; track region) {
+                <option [value]="region"></option>
+              }
+            </datalist>
+          </div>
+          <!-- 325: Branch (mandatory) with Region when Internal is ticked. -->
+          <div class="erp-form-group">
+            <label class="erp-label">Branch <span class="text-danger">*</span></label>
+            <input class="erp-input" type="text" maxlength="150" list="inv-customer-branch-list" autocomplete="off"
+                   [ngModel]="host.formValues()['internalBranch'] || ''" (ngModelChange)="host.collectFormField('internalBranch', $event)"
+                   placeholder="Type branch, e.g. KGMS-Abids" />
+            <datalist id="inv-customer-branch-list">
+              @for (branch of branchSuggestions; track branch) {
+                <option [value]="branch"></option>
+              }
+            </datalist>
+          </div>
+        }
+      }
       <div class="erp-form-group span-2"><label class="erp-label">Address</label><textarea class="erp-input" rows="2" [ngModel]="host.formValues()[pfx('address')] || ''" (ngModelChange)="host.collectFormField(pfx('address'), $event)" placeholder="Auto bind from Global Contact or update address"></textarea></div>
 
       @if (!keyPrefix) {

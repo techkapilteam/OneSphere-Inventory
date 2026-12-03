@@ -1146,11 +1146,15 @@
                 <tr>
                   <td class="text-center">
                     <div class="inventory-row-actions">
+                      <!-- User 2026-12-01: Edit binds the saved customer into the main form above
+                           (Save becomes Update) instead of the Region / Branch popup. -->
+                      <!-- Previous (325): <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit Region / Branch" (click)="openCustomerRegionEdit(row)"><i class="pi pi-pencil"></i></button> -->
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" (click)="editCustomerFromGrid(row)"><i class="pi pi-pencil"></i></button>
                       @if (isAdmin()) {
                         <!-- Previous: <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit"><i class="pi pi-pencil"></i></button> -->
                         <!-- Previous: <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete"><i class="pi pi-trash"></i></button> -->
                         <!-- Saved master records are locked: Edit/Delete always disabled. -->
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" disabled><i class="pi pi-pencil"></i></button>
+                        <!-- Previous (325): <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" disabled><i class="pi pi-pencil"></i></button> -->
                         <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete" disabled><i class="pi pi-trash"></i></button>
                       }
                     </div>
@@ -1166,6 +1170,62 @@
       </section>
     }
   </div>
+
+  <!-- 325: Edit Internal / Region / Branch of a saved customer (nothing else changes). -->
+  @if (customerRegionEditRecord(); as editRecord) {
+    <div class="inventory-modal-backdrop">
+      <div class="inventory-modal">
+        <div class="inventory-modal-header">
+          <div>
+            <h3>Edit Region / Branch</h3>
+            <p>{{ editRecord.customer_code }} - {{ editRecord.customer_name }}</p>
+          </div>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close" [disabled]="customerRegionEditSaving()" (click)="closeCustomerRegionEdit()"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+          <div class="erp-form-group">
+            <label class="d-flex align-items-center gap-2" style="cursor: pointer;">
+              <input type="checkbox" [checked]="customerRegionEditInternal()" (change)="setCustomerRegionEditInternal($any($event.target).checked)" />
+              <span>Internal</span>
+            </label>
+          </div>
+          @if (customerRegionEditInternal()) {
+            <div class="erp-form-group">
+              <label class="erp-label">Region <span class="text-danger">*</span></label>
+              <input class="erp-input" type="text" maxlength="100" list="inv-customer-edit-region-list" autocomplete="off"
+                     [ngModel]="customerRegionEditRegion()" (ngModelChange)="customerRegionEditRegion.set($event ?? '')"
+                     placeholder="Type region, e.g. Hyderabad" />
+              <datalist id="inv-customer-edit-region-list">
+                @for (region of customerSavedValues('region'); track region) {
+                  <option [value]="region"></option>
+                }
+              </datalist>
+            </div>
+            <div class="erp-form-group">
+              <label class="erp-label">Branch <span class="text-danger">*</span></label>
+              <input class="erp-input" type="text" maxlength="150" list="inv-customer-edit-branch-list" autocomplete="off"
+                     [ngModel]="customerRegionEditBranch()" (ngModelChange)="customerRegionEditBranch.set($event ?? '')"
+                     placeholder="Type branch, e.g. KGMS-Abids" />
+              <datalist id="inv-customer-edit-branch-list">
+                @for (branch of customerSavedValues('internal_branch'); track branch) {
+                  <option [value]="branch"></option>
+                }
+              </datalist>
+            </div>
+          }
+          @if (customerRegionEditError()) {
+            <div class="text-danger small mt-2">{{ customerRegionEditError() }}</div>
+          }
+        </div>
+        <div class="inventory-modal-footer">
+          <button type="button" class="erp-btn btn-white" [disabled]="customerRegionEditSaving()" (click)="closeCustomerRegionEdit()">Cancel</button>
+          <button type="button" class="erp-btn btn-primary" [disabled]="customerRegionEditSaving()" (click)="saveCustomerRegionEdit()">
+            <i class="pi" [class.pi-check]="!customerRegionEditSaving()" [class.pi-spin]="customerRegionEditSaving()" [class.pi-spinner]="customerRegionEditSaving()"></i> Update
+          </button>
+        </div>
+      </div>
+    </div>
+  }
 
   @if (partySummaryOpen() && partySummaryData()) {
     <div class="inventory-party-tray">

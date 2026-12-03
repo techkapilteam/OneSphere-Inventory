@@ -281,6 +281,9 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     defaultGroupBy: 'supplier',
     drillDown: true
   }),
+  // Purchase Invoice (client item-wise format) is its own component -
+  // Inventory_Reports/purchase-invoice, route 'purchase-invoice' - not in this list.
+  // Its definition is PURCHASE_INVOICE_REPORT at the end of this file.
   // Vendor Dues (308): posted Purchase Invoices still unpaid or part-paid as on
   // "Date To" - same due as the Vendor Payment pending list. Layout follows the
   // old "Vendor Wise Dues List": vendor heading, vendor bill no / date, Total and
@@ -301,9 +304,13 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['segment', 'Segment', 'text', false, false],
       ['supplier', 'Vendor Name'],
       ['invoiceNo', 'Invoice No'],
-      ['invoiceDate', 'Invoice Date', 'date'],
+      // Previous: ['invoiceDate', 'Invoice Date', 'date'],
+      // invoiceDate is the vendor's bill date (vendor_invoice_dt); piDate is our
+      // Purchase Invoice date - both shown under each vendor.
+      ['invoiceDate', 'Vendor Invoice Date', 'date'],
       ['piNo', 'PI No', 'text', false, false],
-      ['piDate', 'PI Date', 'date', false, false],
+      // Previous: ['piDate', 'PI Date', 'date', false, false],
+      ['piDate', 'Purchase Invoice Date', 'date'],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['paidAmount', 'Paid', 'currency', true, false],
       ['dueAmount', 'Due Amount', 'currency', true],
@@ -439,10 +446,18 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['invoiceDate', 'Invoice Date', 'date'],
       ['invoiceNo', 'Invoice No'],
       ['customer', 'Customer'],
+      // 322 (user 2026-11-30): our branch the invoice was raised from (Group by
+      // "Branch Wise") and the invoice's Lead By name, for the old Customer Wise /
+      // Branch Wise Dues List formats.
+      ['branch', 'Branch'],
+      // 324 (user 2026-12-01): customer's Region from Customer Master (Internal
+      // customers only; others = "Not specified") - Group by "Region Wise".
+      ['region', 'Region'],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['receivedAmount', 'Received', 'currency', true],
       ['dueAmount', 'Due Amount', 'currency', true],
-      ['ageDays', 'Age (Days)', 'number']
+      ['ageDays', 'Age (Days)', 'number'],
+      ['leadName', 'Lead Name']
     ]),
     defaultGroupBy: 'customer'  }),
   // Product-wise Dues List (313): same invoices and due as the Dues List, one
@@ -476,11 +491,15 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['ageDays', 'Age (Days)', 'number']
     ]),
     defaultGroupBy: 'product'  }),
-  // Collection Report: money received from customers between "Date From" and
-  // "Date To" (posted Customer Receipts), one row per customer. Cash = 'cash'
-  // mode; Cheque = cheque / online / card / bank. "Pre" = receipts against
-  // invoices dated before "Date From". JV columns stay 0 until the "Company
-  // Adjustment" receipt mode is added. Zone / Region / Branch grouping later.
+  // Collection Report (319, user request 2026-11-28): every credit to a customer
+  // under SUNDRY DEBITORS between From / To date, read from the accounts ledger --
+  // Inventory / Accounts receipts, cleared cheques (RJV) and JVs. One row per
+  // receipt (per invoice for Inventory receipts); Accounts receipts / JVs have no
+  // invoice, so those columns stay blank. A cheque counts on its clearing date.
+  // Cards and export lines: Grand Total Cheque / Cash / JV and Total Collection
+  // (online receipts are totalled under Cheque).
+  // Previous (281): one row per customer with Cash / Pre Cash / Cheque / Pre Cheque /
+  // JV / Pre JV / Grand Total from Inventory Customer Receipts only.
   phaseOneReport({
     key: 'collectionReport',
     slug: 'collection-report',
@@ -488,21 +507,27 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     groupId: 'customerSupplier',
     endpoint: 'collection-report',
     icon: 'pi pi-money-bill',
-    purpose: 'Customer-wise money received in a period, split into cash, cheque and JV for current and previous-period invoices.',
+    purpose: 'Money collected from customers in a period: every receipt, cleared cheque and JV credited to Sundry Debitors, with Cheque / Cash / JV totals.',
     audience: ['Accountant', 'Sales', 'Business Owner'],
     filters: ['branchId', 'fromDate', 'toDate', 'customerId'],
+    summaryCards: [
+      { label: 'Grand Total Cheque', valueKey: 'chequeAmount', icon: 'pi pi-credit-card', tone: 'blue' },
+      { label: 'Grand Total Cash', valueKey: 'cashAmount', icon: 'pi pi-wallet', tone: 'green' },
+      { label: 'Grand Total JV', valueKey: 'jvAmount', icon: 'pi pi-book', tone: 'amber' },
+      { label: 'Total Collection', valueKey: 'totalCollection', icon: 'pi pi-money-bill', tone: 'blue' }
+    ],
     columns: cols([
       // Segment is auto-added to every report; hidden here, same as Dues List.
       ['segment', 'Segment', 'text', false, false],
+      ['sNo', 'S.No', 'number'],
+      ['receiptDate', 'Receipt Date', 'date'],
+      ['receiptNo', 'Receipt / JV No'],
       ['customer', 'Customer'],
-      ['noOfInvoices', 'No. of Invoices', 'number', true],
-      ['cashAmount', 'Cash', 'currency', true],
-      ['preCashAmount', 'Pre Cash', 'currency', true],
-      ['chequeAmount', 'Cheque', 'currency', true],
-      ['preChequeAmount', 'Pre Cheque', 'currency', true],
-      ['jvAmount', 'JV', 'currency', true],
-      ['preJvAmount', 'Pre JV', 'currency', true],
-      ['grandTotal', 'Grand Total', 'currency', true]
+      ['invoiceNo', 'Invoice'],
+      ['invoiceDate', 'Invoice Date', 'date'],
+      ['invoiceAmount', 'Invoice Amount', 'currency'],
+      ['receivedAmount', 'Received Amount', 'currency', true],
+      ['mode', 'CHQ / CASH']
     ])  }),
   phaseOneReport({
     key: 'pendingDocument',
@@ -692,6 +717,133 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
 ];
 
 export const INVENTORY_REPORTS = INVENTORY_PHASE_1_REPORTS;
+
+// Purchase Invoice (user 2026-11-28): the same screen as the Purchase Invoice
+// Register - same filters, Generate, search, columns, export, paging - and the same
+// endpoint (320), but one grid row per item line in the client's "Purchase Report"
+// columns. Used by PurchaseInvoiceReportComponent (route 'purchase-invoice'), which
+// extends the report page; kept out of INVENTORY_REPORTS so ':reportKey' never picks it.
+export const PURCHASE_INVOICE_REPORT: InventoryReportDefinition = phaseOneReport({
+  key: 'purchaseInvoice',
+  slug: 'purchase-invoice',
+  // Previous: title: 'Purchase Invoice' - renamed "Purchase Invoice Report" (user 2026-12-02).
+  title: 'Purchase Invoice Report',
+  groupId: 'purchase',
+  endpoint: 'purchase-invoice-register',
+  icon: 'pi pi-file-import',
+  purpose: 'Item-wise purchase invoices with CGST / SGST / IGST, other charges and deductions.',
+  audience: ['Accountant', 'Purchase', 'Admin'],
+  // Same filters as the Purchase Invoice Register.
+  filters: [...baseFilters, 'supplierId', 'hsnSac', 'status', 'createdBy', 'approvedBy'],
+  columns: cols([
+    ['segment', 'Segment', 'text', false, false],
+    ['invoiceDate', 'Date', 'date'],
+    ['invoiceNo', 'Invoice'],
+    ['piNo', 'PI No', 'text', false, false],
+    ['vendor', 'Vendor/Direct Sale'],
+    ['itemDescription', 'Item Description'],
+    ['qty', 'Qty.', 'number'],
+    ['price', 'Price', 'currency'],
+    ['amount', 'Amount', 'currency', true],
+    ['cgstRate', 'CGST Rate %', 'number'],
+    ['cgst', 'CGST Amount', 'currency', true],
+    ['sgstRate', 'SGST Rate %', 'number'],
+    ['sgst', 'SGST Amount', 'currency', true],
+    ['igstRate', 'IGST Rate %', 'number'],
+    ['igst', 'IGST Amount', 'currency', true],
+    ['otherCharges', 'Other Charges', 'currency', true],
+    ['otherDeductions', 'Other Deductions', 'currency', true],
+    ['totalAmount', 'Total Amount', 'currency', true],
+    ['status', 'Status', 'status', false, false]
+  ])
+});
+
+// Sale Invoice (user 2026-11-28): the client's old "Sales Report" - same screen as the
+// Sale Invoice Register (same filters and endpoint, 321), one grid row per item line,
+// grouped SALES / SALE RETURN / CANCEL like the old print. Used by
+// SaleInvoiceReportComponent (route 'sale-invoice'); kept out of INVENTORY_REPORTS.
+// On screen, Sale Return and Cancel amounts are negative, so the Grand Total row is
+// the net sales; the PDF / Excel print every section with positive amounts.
+export const SALE_INVOICE_REPORT: InventoryReportDefinition = phaseOneReport({
+  key: 'saleInvoice',
+  slug: 'sale-invoice',
+  // Previous: title: 'Sale Invoice' - renamed "Sale Invoice Report" (user 2026-12-02, like Purchase Invoice Report).
+  title: 'Sale Invoice Report',
+  groupId: 'sales',
+  endpoint: 'sales-invoice-register',
+  icon: 'pi pi-receipt',
+  purpose: 'Item-wise sales invoices, sales returns and cancelled invoices with CGST / SGST / IGST.',
+  audience: ['Accountant', 'Sales', 'Business Owner'],
+  // Same filters as the Sale Invoice Register.
+  filters: [...baseFilters, 'customerId', 'productId', 'hsnSac', 'status', 'createdBy', 'approvedBy'],
+  columns: cols([
+    ['segment', 'Segment', 'text', false, false],
+    ['section', 'Type'],
+    ['invoiceDate', 'Date', 'date'],
+    ['invoiceNo', 'Invoice'],
+    ['customerLabel', 'Dealer/Customer Name'],
+    ['itemDescription', 'Item Description'],
+    ['qty', 'Qty.', 'number'],
+    ['price', 'Price', 'currency'],
+    ['amount', 'Amount', 'currency', true],
+    ['cgstRate', 'CGST Rate %', 'number'],
+    ['cgst', 'CGST Amount', 'currency', true],
+    ['sgstRate', 'SGST Rate %', 'number'],
+    ['sgst', 'SGST Amount', 'currency', true],
+    ['igstRate', 'IGST Rate %', 'number'],
+    ['igst', 'IGST Amount', 'currency', true],
+    ['otherCharges', 'Other Charges', 'currency', true],
+    ['otherDeductions', 'Other Deductions', 'currency', true],
+    ['totalAmount', 'Total Amount', 'currency', true],
+    ['status', 'Status', 'status', false, false]
+  ]),
+  defaultGroupBy: 'section'
+});
+
+// GST Report (user 2026-11-30): same screen as every inventory report (filters in the
+// header, Generate / Reset, search, column chooser, export icons, paging) with a flat
+// grid - one row per item line in the client's GST format. Filters: From Date, To Date
+// and Type (Sale Invoice / Purchase Invoice / Cancel/Return). Endpoint gst-report
+// (323_gst_report.sql). Used by InventoryGstReportComponent (route 'gst-report');
+// kept out of INVENTORY_REPORTS. Invoice Value repeats on each line of an invoice,
+// so it has no footer total.
+// No Segment column (user 2026-11-30): built without phaseOneReport(), which puts a
+// visible Segment column in front of every report - not in the grid, the column
+// chooser or the exports.
+export const GST_REPORT: InventoryReportDefinition = {
+  phase: 1,
+  key: 'gstReport',
+  slug: 'gst-report',
+  title: 'GST Report',
+  groupId: 'gstCompliance',
+  endpoint: 'gst-report',
+  icon: 'pi pi-percentage',
+  purpose: 'Item-wise GST of sale invoices, purchase invoices, cancelled invoices and returns.',
+  audience: ['Accountant', 'Admin', 'Business Owner'],
+  filters: ['fromDate', 'toDate', 'reportType'],
+  columns: cols([
+    // Cancel/Return only: Sale Invoice Cancel / Sales Return / Purchase Invoice Cancel / Purchase Return.
+    ['sectionLabel', 'Type', 'text', false, false],
+    ['partyName', 'Receiver Name'],
+    ['partyGstin', 'Recipient GST No'],
+    ['stateName', 'State Name'],
+    ['invoiceNo', 'Invoice Number'],
+    ['invoiceDate', 'Invoice date', 'date'],
+    // Cancel/Return only (user 2026-11-30): shown by InventoryGstReportComponent for that Type.
+    ['cancelDate', 'Cancel Date', 'date', false, false],
+    ['returnDate', 'Return Date', 'date', false, false],
+    ['invoiceValue', 'Invoice Value', 'currency'],
+    ['hsnCode', 'HSN Code'],
+    ['description', 'Description'],
+    ['rate', 'Rate', 'number'],
+    ['taxableValue', 'Taxable Value', 'currency', true],
+    ['cgst', 'CGST', 'currency', true],
+    ['sgst', 'SGST', 'currency', true],
+    ['igst', 'IGST', 'currency', true],
+    ['cess', 'CESS', 'currency', true],
+    ['refNo', 'Ref No', 'text', false, false]
+  ])
+};
 
 export function inventoryReportGroupTitle(groupId: string): string {
   return INVENTORY_REPORT_GROUPS.find(group => group.id === groupId)?.title ?? 'Inventory Reports';

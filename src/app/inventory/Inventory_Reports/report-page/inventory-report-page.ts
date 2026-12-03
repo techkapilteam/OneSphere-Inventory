@@ -195,10 +195,30 @@ export class InventoryReportPageComponent implements OnInit {
 
   readonly groupTitle = computed(() => inventoryReportGroupTitle(this.report().groupId));
   readonly groupIcon = computed(() => inventoryReportGroupIcon(this.report().groupId));
-  readonly groupByOptions = computed(() => [
-    { label: 'No group', value: '' },
-    ...this.report().columns.map(column => ({ label: `Group by ${column.label}`, value: column.key }))
-  ]);
+  // Previous: readonly groupByOptions = computed(() => [
+  //   { label: 'No group', value: '' },
+  //   ...this.report().columns.map(column => ({ label: `Group by ${column.label}`, value: column.key }))
+  // ]);
+  // Dues List (user 2026-11-30): all the usual options, with Customer / Branch
+  // shown as "Customer Wise" / "Branch Wise" (the old report formats) at the top.
+  // Previous (only the two): this.report().key === 'duesList' ? [Customer Wise, Branch Wise] : [...]
+  readonly groupByOptions = computed(() => {
+    const dues = this.report().key === 'duesList';
+    // Previous: const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise' } : {};
+    // 324: + Region Wise (customer's Region from Customer Master).
+    const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise', region: 'Region Wise' } : {};
+    const columns = this.report().columns;
+    const ordered = dues
+      ? [
+          ...columns.filter(column => column.key in named),
+          ...columns.filter(column => !(column.key in named))
+        ]
+      : columns;
+    return [
+      { label: 'No group', value: '' },
+      ...ordered.map(column => ({ label: named[column.key] ?? `Group by ${column.label}`, value: column.key }))
+    ];
+  });
 
   // Filters with no real master/API source (their options were only hardcoded
   // demo names) are not shown -- no static data in any Inventory report.
@@ -347,7 +367,9 @@ export class InventoryReportPageComponent implements OnInit {
   readonly branchOnlyLocation = computed(() => this.report().key === 'stockSummary');
 
   // Upper limit for the To Date picker (no future dates).
-  readonly todayDate = new Date();
+  // Previous: readonly todayDate = new Date();
+  // End of today, so any time today passes PrimeNG's maxDate check (user 2026-11-27).
+  readonly todayDate = (() => { const d = new Date(); d.setHours(23, 59, 59, 999); return d; })();
 
   readonly activeLocationOption = computed<BranchWarehouseOption | null>(() => {
     const scope = this.reportLocationScope();
@@ -432,7 +454,12 @@ export class InventoryReportPageComponent implements OnInit {
 
   readonly visibleColumns = computed(() => {
     const selected = this.visibleColumnKeys();
-    return this.report().columns.filter(column => selected.includes(column.key));
+    // Previous: return this.report().columns.filter(column => selected.includes(column.key));
+    // Dues List (user 2026-12-01): Region column hidden in the grid when
+    // Group by = Customer Wise or Branch Wise.
+    const hideRegion = this.report().key === 'duesList' && ['customer', 'branch'].includes(this.groupBy());
+    return this.report().columns.filter(column =>
+      selected.includes(column.key) && !(hideRegion && column.key === 'region'));
   });
 
   readonly filteredRows = computed(() => this.rows().filter(row => this.matchesActiveFilters(row)));
@@ -481,7 +508,13 @@ export class InventoryReportPageComponent implements OnInit {
       groups.set(label, [...(groups.get(label) ?? []), row]);
     });
 
-    return Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
+    // Previous: return Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
+    const grouped = Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
+    // Dues List: groups in A-Z order (Branch Wise rows arrive in customer order).
+    if (this.report().key === 'duesList') {
+      grouped.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+    }
+    return grouped;
   });
 
   readonly summaryCards = computed(() => {
@@ -742,6 +775,15 @@ export class InventoryReportPageComponent implements OnInit {
     const groupKey = this.groupBy();
     const toCells = (row: InventoryReportRow) => columns.map(column => this.formatCell(row[column.key], column));
 
+    // Dues List (user 2026-11-30): the old "Customer Wise Dues List" and
+    // "Branch Wise Dues List" formats, picked by Group by. Fixed columns per
+    // format (not the screen's column chooser), amounts with 2 decimals.
+    // Previous: if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch')) {
+    // 324: Region Wise uses the Branch Wise layout with "REGION NAME :".
+    if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch' || groupKey === 'region')) {
+      return this.duesListExportDocument(groupKey, to);
+    }
+
     // Vendor Dues: old "Vendor Wise Dues List" layout - vendor name alone as the
     // group heading, blank vendor cell on invoice rows, "Total:" per vendor.
     // Previous: const vendorDuesLayout = this.report().key === 'vendorDues' && groupKey === 'supplier';
@@ -796,10 +838,37 @@ export class InventoryReportPageComponent implements OnInit {
     // same figures as the on-screen footer (user request).
     // Collection Report gets the same Grand Total line so PDF / Excel totals match the screen.
     // Previous: if (this.report().key === 'duesList' && rows.length && columns.some(column => column.total)) {
-    if (['duesList', 'productwiseDues', 'collectionReport', 'vendorDues', 'vendorPaymentReport'].includes(this.report().key) && rows.length && columns.some(column => column.total)) {
+    // Previous: [..., 'collectionReport', ...] -- Collection Report now ends with its own
+    // Cheque / Cash / JV / Total Collection lines below instead.
+    if (['duesList', 'productwiseDues', 'vendorDues', 'vendorPaymentReport'].includes(this.report().key) && rows.length && columns.some(column => column.total)) {
       const totals = this.totals();
       groupRowIndexes.push(rows.length);
       rows.push(columns.map((column, index) => index === 0 ? 'Grand Total' : (column.total ? totals[column.key] ?? '' : '')));
+    }
+
+    // Collection Report (client format, 2026-11-28): GRAND TOTAL CHEQUE / CASH / JV and
+    // TOTAL COLLECTION under the Received Amount column, from the rows on screen.
+    if (this.report().key === 'collectionReport' && rows.length) {
+      const amountIndex = columns.findIndex(column => column.key === 'receivedAmount');
+      if (amountIndex >= 0) {
+        const labelIndex = amountIndex > 0 ? amountIndex - 1 : 0;
+        const amountColumn = columns[amountIndex];
+        const sumOfMode = (modeType?: string) => this.sortedRows()
+          .filter(row => !modeType || String(row['modeType'] ?? '') === modeType)
+          .reduce((acc, row) => acc + this.numberValue(row['receivedAmount']), 0);
+        const lines: Array<[string, string | undefined]> = [
+          ['GRAND TOTAL CHEQUE:', 'CHEQUE'],
+          ['GRAND TOTAL CASH:', 'CASH'],
+          ['GRAND TOTAL JV:', 'JV'],
+          ['TOTAL COLLECTION', undefined]
+        ];
+        lines.forEach(([label, modeType]) => {
+          groupRowIndexes.push(rows.length);
+          rows.push(columns.map((_, index) => index === labelIndex
+            ? label
+            : index === amountIndex ? this.formatCell(sumOfMode(modeType), amountColumn) : ''));
+        });
+      }
     }
 
     // Stock Summary: Grand Total line at the end of PDF / Print / Excel, only for
@@ -814,22 +883,122 @@ export class InventoryReportPageComponent implements OnInit {
       }));
     }
 
+
+    const exportTitle = this.report().key === 'vendorDues' ? 'Vendor Dues List' : this.report().title;
+
     return {
-      title: this.report().title,
+      title: exportTitle,
       columns: columns.map(column => column.label),
       rows,
       groupRowIndexes,
       periodText,
-      fileName: this.report().title
+      fileName: exportTitle
+    };
+  }
+
+  // Dues List PDF / Excel / Print in the old formats:
+  //  Customer Wise - Customer Name | Invoice | Invoice Date | Total Amount | Due Amount | Due Days | Lead Name;
+  //                  customer name as the group heading, "Total:" per customer.
+  //  Branch Wise   - Invoice No | Customer Name | Invoice Date | Total Amount | Due Amount | Agent Name | Lead Name;
+  //                  "BRANCH NAME : x" heading, "Total:" (Total + Due) per branch, "Grand Total:" at the end
+  //                  (12-02: was "Amount :" due-only / "Total Amount :").
+  // Agent Name is printed blank - no agent is captured on the Sales Invoice.
+  //  Region Wise (324) - same as Branch Wise with "REGION NAME : x" headings.
+  private duesListExportDocument(groupKey: 'customer' | 'branch' | 'region', asOn: Date | null): InventoryExportDocument {
+    const money = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const pdfDate = (value: unknown) => {
+      const date = value ? new Date(String(value)) : null;
+      return date && !Number.isNaN(date.getTime()) ? formatDate(date, 'dd-MMM-yyyy', 'en-US') : '';
+    };
+    const sumOf = (rows: InventoryReportRow[], key: string) => rows.reduce((acc, row) => acc + this.numberValue(row[key]), 0);
+    const text = (value: unknown) => String(value ?? '');
+    const rows: string[][] = [];
+    const groupRowIndexes: number[] = [];
+    const groups = this.groupedRows();
+    const allRows = groups.flatMap(group => group.rows);
+    const customerWise = groupKey === 'customer';
+
+    const columns = customerWise
+      ? ['Customer Name', 'Invoice', 'Invoice Date', 'Total Amount', 'Due Amount', 'Due Days', 'Lead Name']
+      : ['Invoice No', 'Customer Name', 'Invoice Date', 'Total Amount', 'Due Amount', 'Agent Name', 'Lead Name'];
+
+    groups.forEach(group => {
+      groupRowIndexes.push(rows.length);
+      // Previous: rows.push(columns.map((_, index) => index === 0 ? (customerWise ? group.label : `BRANCH NAME : ${group.label}`) : ''));
+      const heading = customerWise ? group.label : `${groupKey === 'region' ? 'REGION NAME' : 'BRANCH NAME'} : ${group.label}`;
+      rows.push(columns.map((_, index) => index === 0 ? heading : ''));
+      if (customerWise) {
+        group.rows.forEach(row => rows.push(
+          ['', text(row['invoiceNo']), pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
+           money(this.numberValue(row['dueAmount'])), text(row['ageDays']), text(row['leadName'])]));
+        groupRowIndexes.push(rows.length);
+        rows.push(['', '', 'Total:', money(sumOf(group.rows, 'totalAmount')), money(sumOf(group.rows, 'dueAmount')), '', '']);
+        return;
+      }
+      // Previous (Branch / Region Wise): every invoice row with its customer name, then one
+      // ['', '', '', 'Amount :', <due sum>] line per branch.
+      // User 2026-12-02: like Customer Wise - inside each branch / region, every customer
+      // name as a sub-heading, its invoices, then "Total:" (Total + Due); then the
+      // branch / region total.
+      const byCustomer = new Map<string, InventoryReportRow[]>();
+      group.rows.forEach(row => {
+        const name = text(row['customer']);
+        byCustomer.set(name, [...(byCustomer.get(name) ?? []), row]);
+      });
+      [...byCustomer.entries()]
+        .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+        .forEach(([name, customerRows]) => {
+          groupRowIndexes.push(rows.length);
+          rows.push(['', name, '', '', '', '', '']);
+          customerRows.forEach(row => rows.push(
+            [text(row['invoiceNo']), '', pdfDate(row['invoiceDate']), money(this.numberValue(row['totalAmount'])),
+             money(this.numberValue(row['dueAmount'])), '', text(row['leadName'])]));
+          groupRowIndexes.push(rows.length);
+          rows.push(['', '', 'Total:', money(sumOf(customerRows, 'totalAmount')), money(sumOf(customerRows, 'dueAmount')), '', '']);
+        });
+      // Previous: a "Branch Total:" / "Region Total:" line here - removed (user 2026-12-02,
+      // not needed; customer Totals + Grand Total only).
+    });
+
+    if (rows.length) {
+      groupRowIndexes.push(rows.length);
+      // Previous: customerWise ? [..'Grand Total:'..] : ['', '', '', 'Total Amount :', money(sumOf(allRows, 'dueAmount')), '', '']
+      rows.push(['', '', 'Grand Total:', money(sumOf(allRows, 'totalAmount')), money(sumOf(allRows, 'dueAmount')), '', '']);
+    }
+
+    // Previous: const title = customerWise ? 'Customer Wise Dues List' : 'Branch Wise Dues List';
+    const title = customerWise ? 'Customer Wise Dues List' : groupKey === 'region' ? 'Region Wise Dues List' : 'Branch Wise Dues List';
+    return {
+      title,
+      columns,
+      rows,
+      groupRowIndexes,
+      periodText: asOn ? `As on Date ${formatDate(asOn, 'dd-MMM-yyyy', 'en-US')}` : '',
+      fileName: title
     };
   }
 
   formatCell(value: InventoryReportRow[string], column: InventoryReportColumn): string {
+    // Previous: every empty cell showed '-'. A missing date (e.g. Vendor Invoice
+    // Date not entered on the PI) now stays blank.
+    if ((value === null || value === undefined || value === '') && column.type === 'date') return '';
     if (value === null || value === undefined || value === '') return '-';
     if (column.type === 'currency') return this.formatCurrency(this.numberValue(value));
     if (column.type === 'number') return this.numberValue(value).toLocaleString('en-IN');
     if (column.type === 'percent') return `${this.numberValue(value).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
+    // Previous: date columns fell through to String(value) and printed the raw
+    // API value "2026-11-01". Show DD-MMM-YYYY (01-Nov-2026) like the report header.
+    if (column.type === 'date') return this.formatDisplayDate(value);
     return String(value);
+  }
+
+  private formatDisplayDate(value: InventoryReportRow[string]): string {
+    const text = String(value).trim();
+    // Read the yyyy-MM-dd part directly so a "2026-11-01T00:00:00Z" value is not
+    // shifted a day by the browser timezone.
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+    const date = iso ? new Date(+iso[1], +iso[2] - 1, +iso[3]) : new Date(text);
+    return isNaN(date.getTime()) ? text : formatDate(date, 'dd-MMM-yyyy', 'en-US');
   }
 
   filterTrack(_: number, filter: InventoryReportFilterDefinition): InventoryReportFilterKey {
@@ -864,14 +1033,17 @@ export class InventoryReportPageComponent implements OnInit {
     project: 'pi pi-folder',
     department: 'pi pi-users',
     createdBy: 'pi pi-user-edit',
-    approvedBy: 'pi pi-verified'
+    approvedBy: 'pi pi-verified',
+    reportType: 'pi pi-list'
   };
 
   filterIcon(key: InventoryReportFilterKey): string {
     return InventoryReportPageComponent.FILTER_ICONS[key] ?? 'pi pi-filter';
   }
 
-  private setReport(definition: InventoryReportDefinition): void {
+  // Previous: private setReport(...) - protected so the Purchase Invoice screen
+  // (PurchaseInvoiceReportComponent, extends this page) can load its own definition.
+  protected setReport(definition: InventoryReportDefinition): void {
     this.report.set(definition);
     this.groupBy.set(definition.defaultGroupBy ?? '');
     this.sortColumn.set('');
@@ -898,12 +1070,18 @@ export class InventoryReportPageComponent implements OnInit {
       segmentId: singleSegment ? [singleSegment] : [],
       financialYear: [String(context.financialYear || this.currentFinancialYear())],
       fromDate: start,
-      toDate: today,
-      status: []
+      // Previous: toDate: today,
+      // Midnight today: a `new Date()` with the current time is a few ms past
+      // the picker's maxDate, so PrimeNG blanked the To Date box (user 2026-11-27).
+      toDate: this.startOfDay(today),
+      status: [],
+      // GST Report: Type starts on Sale Invoice (only reports that declare the filter).
+      ...(this.report().filters.includes('reportType') ? { reportType: 'Sale Invoice' } : {})
     };
   }
 
-  private apiFilters(): InventoryReportFilters {
+  // Previous: private apiFilters() - protected for PurchaseInvoiceReportComponent.
+  protected apiFilters(): InventoryReportFilters {
     const filters: InventoryReportFilters = { ...this.filters() };
     const idKeys: InventoryReportFilterKey[] = ['segmentId', 'branchId', 'warehouseId', 'productId', 'customerId', 'supplierId'];
     const whereSelectionCount = this.filterValues(filters.branchId).length + this.filterValues(filters.warehouseId).length;
@@ -987,7 +1165,10 @@ export class InventoryReportPageComponent implements OnInit {
     const amount = value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
     // Stock Ledger and Dues List show plain amounts, no "Rs." prefix (user request).
     // Vendor Dues too (plain amounts, like the old Vendor Wise Dues List).
-    if (['stockLedger', 'duesList', 'productwiseDues', 'vendorDues', 'vendorPaymentReport'].includes(this.report().key)) return amount;
+    // Collection Report too (client format: plain amounts).
+    // Purchase Invoice / Sale Invoice too (client Purchase / Sales Report format: plain amounts).
+    // GST Report too (client GST format: plain amounts).
+    if (['stockLedger', 'duesList', 'productwiseDues', 'vendorDues', 'vendorPaymentReport', 'collectionReport', 'purchaseInvoice', 'saleInvoice', 'gstReport'].includes(this.report().key)) return amount;
     return `Rs. ${amount}`;
   }
 
@@ -1089,6 +1270,8 @@ export class InventoryReportPageComponent implements OnInit {
       serialNo: ['serialNo', 'serial'],
       uom: ['uom', 'billingUOM'],
       status: ['status', 'risk'],
+      // GST Report Type is sent to the API, not matched against row fields.
+      reportType: [],
       project: ['project', 'location'],
       department: ['department'],
       createdBy: ['createdBy'],

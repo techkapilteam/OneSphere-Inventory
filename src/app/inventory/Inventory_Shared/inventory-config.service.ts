@@ -668,6 +668,11 @@ export interface CustomerItem {
   contact_email?: string;
   contact_id?: number;
   contact_source?: string;
+  // 324: Internal flag + Region (Dues List Region Wise).
+  is_internal?: boolean;
+  region?: string;
+  // 325: Branch typed with Region when Internal is ticked.
+  internal_branch?: string;
   status: string;
 }
 
@@ -1757,6 +1762,9 @@ export class InventoryConfigService {
       contact_email: this.value(item, 'contact_email', 'contactEmail'),
       contact_id: this.value(item, 'contact_id', 'contactId'),
       contact_source: this.value(item, 'contact_source', 'contactSource'),
+      is_internal: !!this.value(item, 'is_internal', 'isInternal', false),
+      region: this.value(item, 'region', 'region'),
+      internal_branch: this.value(item, 'internal_branch', 'internalBranch'),
       status: this.value(item, 'status', 'status', 'active')
     };
   }
@@ -2237,6 +2245,14 @@ export class InventoryConfigService {
       id
         ? this.http.put<ApiResponse<any>>(this.masterUrl(`customers/${id}`), body, { headers: h })
         : this.http.post<ApiResponse<any>>(this.masterUrl('customers'), body, { headers: h }),
+      item => this.normalizeCustomer(item)
+    );
+  }
+
+  // 325: Customer Master grid Edit - only Internal / Region / Branch of a saved customer.
+  updateCustomerInternalRegion(id: number, payload: { is_internal: boolean; region: string | null; internal_branch: string | null }): Observable<ApiResponse<CustomerItem>> {
+    return this.mapItem(
+      this.http.put<ApiResponse<any>>(this.masterUrl(`customers/${id}/internal-region`), this.toApiValue(payload), { headers: this.headers() }),
       item => this.normalizeCustomer(item)
     );
   }
