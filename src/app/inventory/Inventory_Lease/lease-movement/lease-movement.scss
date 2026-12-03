@@ -1,0 +1,33 @@
+/* Handover / Return. The shared inventory styles do the layout; only screen specifics here. */
+
+.lm-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+}
+
+.lm-selected > td {
+  background: var(--erp-row-selected-bg, rgba(59, 130, 246, 0.08));
+}
+
+.lm-cancelled > td {
+  opacity: 0.55;
+}
+
+.lm-reading {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+
+  small {
+    grid-column: 2;
+  }
+}
+
+.inventory-field-hint {
+  display: block;
+}

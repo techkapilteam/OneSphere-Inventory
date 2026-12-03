@@ -445,6 +445,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   readonly quickCustomerLinkedContact = signal<GlobalContactOption | null>(null);
     /** Existing customer being edited in the quick-add popup (null = new customer). */
   readonly quickCustomerEditingId = signal<number | null>(null);
+    /** Vendor quick-add opened on an existing vendor (+ beside a selected vendor): its id, so Save updates it. */
+  readonly quickVendorEditingId = signal<number | null>(null);
   readonly quickChannelPartnerLinkedContact = signal<GlobalContactOption | null>(null);
   readonly consumptionApprovalRequired = signal(false);
   readonly approvalLevel = signal('Single Level');
@@ -817,6 +819,12 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     // reads back as 184.77 and qty x rate over-states the return
     // (PRT00002/26-27 vs PI00029/26-27).
     piQty?: number | null; piTaxable?: number | null; piTax?: number | null;
+    // Sales Invoice: the line's remark (e.g. a lease bill's period / usage text), kept on re-save
+    remarks?: string | null;poItemId?: number | null;
+     // 327: Purchase Invoice line made from a GRN line
+    grnItemId?: number | null; grnNumber?: string | null;
+        // 328: Purchase Return line: the PI line it takes back
+    piItemId?: number | null;
   }>>({});
   // Serial number tracking (per-unit picker) — finalized list of serial
   // numbers per line, entered (capture) or picked (select) via the popup.
@@ -6450,8 +6458,28 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.selectedPartyContactPerson.set(null);
     }
 
-    if (master === 'Vendor') {
+        if (master === 'Vendor') {
       this.quickVendorLinkedContact.set(null);
+      // Start every quick-add Vendor empty (no values left from the previous one) ...
+      this.formValues.update(fv => {
+        const next = { ...fv };
+        Object.keys(next)
+          .filter(key => key.startsWith('quickVendor'))
+          .forEach(key => delete next[key]);
+        return next;
+      });
+      this.quickVendorEditingId.set(null);
+      // ... but + beside Party / Vendor with a vendor already selected opens that vendor for Update.
+      const selectedValue = sourceFieldKey ? this.formValues()[sourceFieldKey] : null;
+      const selectedVendor = selectedValue ? this.findVendorBySelection(selectedValue) : null;
+      if (selectedVendor) {
+        const contactId = (selectedVendor as any).contact_id ?? (selectedVendor as any).contactId;
+        const contact = contactId != null
+          ? (this.partyContactOptions() || []).find((c: any) => Number(c?.id) === Number(contactId)) ?? null
+          : null;
+        this.quickVendorLinkedContact.set(contact);
+        this.loadVendorIntoQuickAdd(selectedVendor);
+      }
     }
 
     if (master === 'Customer') {
@@ -7256,6 +7284,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (quickVendorTaxIdError) { this.quickAddError.set(quickVendorTaxIdError); return; }
     if (this.isSavingQuickAdd()) return;
     const v = this.formValues();
+    const editingId = this.quickVendorEditingId();
     const code = this.quickAddCode().trim() || this.generateCodeFromName(name) || null;
     const linkedContact = this.quickVendorLinkedContact();
     this.isSavingQuickAdd.set(true);
@@ -7285,18 +7314,24 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       status: v['quickVendorStatus'] === 'Inactive' ? 'inactive' : 'active',
       contact_id: linkedContact?.id ?? null,
       contact_source: linkedContact?.source ?? null
-    }, null).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    }, editingId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (res: ApiResponse<any>) => {
         this.isSavingQuickAdd.set(false);
         if (res.success && res.data) {
           const saved = res.data;
           const savedName = saved.vendor_name || name;
-          this.loadedVendorObjects.update(list => [...list, saved]);
+          if (editingId) {
+            this.loadedVendorObjects.update(list =>
+              list.map((x: any) => Number(x?.id) === Number(editingId) ? saved : x));
+          } else {
+            this.loadedVendorObjects.update(list => [...list, saved]);
+          }
           if (!this.vendorOptionList().includes(savedName)) {
             this.vendorOptionList.update(opts => [...opts, savedName]);
           }
           const sourceKey = this.addMasterSourceFieldKey();
           if (sourceKey) this.collectFormField(sourceKey, savedName);
+          this.quickVendorEditingId.set(null);
           this.quickVendorLinkedContact.set(null);
           this.restoreParentModal();
         } else {
@@ -7838,6 +7873,47 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       quickCustomerBankBranchName: pick('bank_branch_name', 'bankBranchName'),
       quickCustomerStatus: (pick('status', 'status') || 'active') === 'inactive' ? 'Inactive' : 'Active',
       quickCustomerGstins: gstins
+    }));
+  }
+
+    private loadVendorIntoQuickAdd(vendor: any): void {
+    const pick = (snake: string, camel: string) => vendor?.[snake] ?? vendor?.[camel] ?? '';
+    this.quickVendorEditingId.set(Number(vendor?.id) || null);
+    this.quickAddName.set(pick('vendor_name', 'vendorName'));
+    this.quickAddCode.set(pick('vendor_code', 'vendorCode'));
+    this._quickAddCodeManuallySet = true;          // keep the existing code
+    const gstins = (pick('gstins', 'gstins') || []).map((g: any) => ({
+      id: g?.id,
+      stateName: g?.stateName ?? g?.state_name ?? '',
+      state_name: g?.state_name ?? g?.stateName ?? '',
+      stateCode: g?.stateCode ?? g?.state_code ?? null,
+      state_code: g?.state_code ?? g?.stateCode ?? null,
+      gstin: g?.gstin ?? '',
+      isPrimary: !!(g?.isPrimary ?? g?.is_primary),
+      is_primary: !!(g?.is_primary ?? g?.isPrimary)
+    }));
+    this.formValues.update(fv => ({
+      ...fv,
+      quickVendorType: pick('vendor_type', 'vendorType') || 'Company',
+      quickVendorCategory: pick('vendor_category', 'vendorCategory'),
+      quickVendorPan: pick('pan', 'pan'),
+      quickVendorMobile: pick('mobile', 'mobile'),
+      quickVendorEmail: pick('email', 'email'),
+      quickVendorAddress: pick('address', 'address'),
+      quickVendorPincode: pick('pincode', 'pincode'),
+      quickVendorState: pick('state', 'state'),
+      quickVendorDistrict: pick('district', 'district'),
+      quickVendorCity: pick('city', 'city'),
+      quickVendorPincodeState: '',
+      quickVendorCreditLimit: pick('credit_limit', 'creditLimit') || 0,
+      quickVendorPaymentTerms: pick('payment_term_name', 'paymentTermName'),
+      quickVendorBankPayeeName: pick('bank_payee_name', 'bankPayeeName'),
+      quickVendorBankAccountNo: pick('bank_account_no', 'bankAccountNo'),
+      quickVendorBankIfscCode: pick('bank_ifsc_code', 'bankIfscCode'),
+      quickVendorBankName: pick('bank_name', 'bankName'),
+      quickVendorBankBranchName: pick('bank_branch_name', 'bankBranchName'),
+      quickVendorStatus: (pick('status', 'status') || 'active') === 'inactive' ? 'Inactive' : 'Active',
+      quickVendorGstins: gstins
     }));
   }
 
@@ -10035,6 +10111,16 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       }
       return this.transactionReferenceOptionsCache;
     }
+    // 327: Purchase Invoice: one option per PO (with its GRN count), plus direct GRNs
+    if (this.config?.key === 'purchaseInvoice') {
+      const labels = ['Direct Purchase Invoice', ...this.piDropdownGroups(field).map(g => g.label)];
+      const piKey = `purchaseInvoice:${field.key}:${labels.join('|')}`;
+      if (piKey !== this.transactionReferenceOptionsCacheKey) {
+        this.transactionReferenceOptionsCacheKey = piKey;
+        this.transactionReferenceOptionsCache = labels;
+      }
+      return this.transactionReferenceOptionsCache;
+    }
     const docs = this.transactionReferenceDocsForField(field).map(doc => doc.doc_number).filter(Boolean);
     const options = this.config?.key === 'purchaseInvoice'
       ? ['Direct Purchase Invoice', ...docs]
@@ -10067,9 +10153,16 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
 
   selectTransactionReference(field: InventoryField, value: any): void {
     const selected = String(value || '').trim();
-    if (this.config?.key === 'purchaseInvoice' && !selected) {
+       if (this.config?.key === 'purchaseInvoice' && !selected) {
+      this.piSelectedGroupSnap.set(null);
+      this.piCheckedGrnIds.set(new Set());
       this.clearPurchaseInvoiceReference(field);
       return;
+    }
+    // 327: a PO / direct GRN picked in the dropdown
+    if (this.config?.key === 'purchaseInvoice') {
+      const piGroup = this.piDropdownGroups(field).find(g => g.label === selected);
+      if (piGroup) { this.selectPurchaseInvoiceGroup(piGroup); return; }
     }
     if (this.config?.key === 'purchaseReturn' && !selected) {
       this.clearPurchaseReturnReference(field);
@@ -11507,16 +11600,23 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return this.config?.key === 'purchaseInvoice' && !!this.optionalNumber(this.formValues()['grnId']);
   }
 
-  private grnLinkedPurchaseInvoiceCellView(column: string, row: string[], columnIndex: number, rowIndex: number): EntryLineColumnView {
+    private grnLinkedPurchaseInvoiceCellView(column: string, row: string[], columnIndex: number, rowIndex: number): EntryLineColumnView {
     const key = this.normalizeKey(column);
+    // 327: a line billed from a GRN: its goods came in (and stock moved) with that GRN
+    const grnRef = this.lineRefItemIdMap()[rowIndex];
+    const fromGrn = !!grnRef?.grnItemId && this.isInwardStockControlQtyColumn(column);
     return {
       options: [],
       controlValue: row[columnIndex] ?? '',
       usesMultiSelect: false,
       inputType: this.lineCellInputType(column, row),
       placeholder: '',
-      stockHint: this.transactionStockControlHint(column, row, columnIndex),
-      stockHintClass: this.transactionStockControlHintClass(column, row, columnIndex),
+      stockHint: fromGrn
+        ? `Received with ${grnRef?.grnNumber || 'the GRN'} (stock already in)`
+        : this.transactionStockControlHint(column, row, columnIndex),
+      stockHintClass: fromGrn
+        ? 'inventory-stock-hint inventory-hint-info'
+        : this.transactionStockControlHintClass(column, row, columnIndex),
       priceHint: this.transactionPriceHint(column, row, rowIndex)
     };
   }
@@ -13552,6 +13652,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   // GRN's Accepted Qty cell shows a live "Rejected: N" note (Received - Accepted)
   // once the user has entered an Accepted Qty — computed, never a free-text column.
   private grnRejectedQtyNote(column: string, row: string[]): string {
+    // Received / Accepted / Rejected is the GRN's own check; a Purchase Invoice bills what
+    // the GRN accepted and has no Received Qty of its own (327).
+    if (this.config?.key !== 'goodsReceipt') return '';
     if (!this.isInwardStockControlQtyColumn(column)) return '';
     const acceptedRaw = this.lineValue(row, ['accepted']).trim();
     if (!acceptedRaw) return '';
@@ -13787,6 +13890,12 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       });
   }
 
+    /** A Sales Invoice line billed from a Delivery Challan: its stock already left with the DC. */
+  private salesInvoiceLineFromDc(rowIndex?: number | null): boolean {
+    if (this.config?.key !== 'salesInvoice' || rowIndex === undefined || rowIndex === null) return false;
+    return !!this.lineRefItemIdMap()[rowIndex]?.dcItemId;
+  }
+
   private salesOutwardStockControlState(
     column: string,
     row: string[],
@@ -13803,6 +13912,11 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (key !== 'deliveryChallan' && key !== 'salesInvoice' && key !== 'stockTransfer') return null;
     const actionableColumn = key === 'deliveryChallan' ? 'dispatch qty' : 'qty';
     if (String(column || '').trim().toLowerCase() !== actionableColumn) return null;
+
+    // Billed from a Delivery Challan: the DC already took the stock out, so there is nothing to check here.
+    if (this.salesInvoiceLineFromDc(rowIndex)) {
+      return { message: 'Delivered with the Delivery Challan (stock already moved)', severity: 'info' };
+    }
 
     const product = this.findProductBySelection(this.lineValue(row, ['product', 'item', 'sku']));
     if (!product) return null;
@@ -13894,6 +14008,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const cache = this.availableStockCache();
     const results: string[] = [];
     this.activeSalesLineRows().forEach((row, index) => {
+       // Billed from a Delivery Challan: the DC already took the stock out, so it is not "over stock".
+      const gridIndex = this.directEntryLineRows().indexOf(row);
+      if (this.salesInvoiceLineFromDc(gridIndex >= 0 ? gridIndex : index)) return;
       const productName = this.lineValue(row, ['product', 'item', 'sku']);
       const product = this.findProductBySelection(productName);
       if (!product) return;
@@ -15104,7 +15221,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   private referenceDocsForType(type: string, docs: PurchaseRefDoc[]): PurchaseRefDoc[] {
     if (type === 'PR') return docs.filter(doc => this.normalizeKey(doc.status) === 'approved');
     if (type === 'RFQ') return docs.filter(doc => ['accepted', 'responsereceived'].includes(this.normalizeKey(doc.status)));
-    if (type === 'PO') return docs.filter(doc => ['approved', 'confirmed'].includes(this.normalizeKey(doc.status)));
+    // 326: a PO can receive goods once posted ("open") and until fully received
+    if (type === 'PO') return docs.filter(doc => ['open', 'partiallyreceived', 'partially_received'].includes(this.normalizeKey(doc.status)));
     if (type === 'GRN') return this.filterPurchaseInvoiceAvailableGrnDocs(docs.filter(doc => this.normalizeKey(doc.status) === 'posted'));
     if (type === 'PI') return this.filterPurchaseReturnAvailablePiDocs(docs.filter(doc => this.normalizeKey(doc.status) === 'posted'));
     if (type === 'SO') return docs.filter(doc => this.normalizeKey(doc.status) === 'posted');
@@ -15869,6 +15987,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.refPickerOpen.set(false);
     this.refPickerLoading.set(true);
     this.refPickerSearch.set('');
+    this.piCheckedGrnIds.set(new Set());
     this.refPickerDocs.set([]);
     this.txSaveError.set('');
     this.txService.getRefDocs(type, this.selectedSegmentId())
@@ -16519,6 +16638,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
 
   selectPurchaseReference(doc: PurchaseRefDoc): void {
     const key = this.config?.key || '';
+    // 327: a GRN picked on its own (dropdown) is not part of a PO selection
+    if (key === 'purchaseInvoice' && !this.piCheckedGrnIds().has(Number(doc?.id))) {
+            this.piSelectedGroupSnap.set(null);
+    }
     const rows = (doc.items || []).map(item => this.referenceItemToLineRow(item, key, doc));
     const closeBeforeRows = key === 'purchaseInvoice';
     const patch: Record<string, any> = {
@@ -16543,6 +16666,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       patch['rfqReference'] = doc.doc_number;
       patch['vendorId'] = doc.vendor_id ?? null;
       patch['vendor'] = doc.party_name || this.formValues()['vendor'] || '';
+      // 326: the vendor's invoice no. / date are typed on the GRN (a PO has none); set them
+      // explicitly so they are never filled from the picked PO's other fields (e.g. the vendor name).
+      patch['vendorInvoiceNo'] = (doc as any).vendor_invoice_no || this.formValues()['vendorInvoiceNo'] || '';
+      patch['vendorInvoiceDate'] = (doc as any).vendor_invoice_dt || this.formValues()['vendorInvoiceDate'] || null;
     } else if (key === 'purchaseInvoice') {
       const vendor = this.loadedVendorObjects().find(item => Number(item.id) === Number(doc.vendor_id))
         || this.findVendorBySelection(doc.party_name);
@@ -16627,7 +16754,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         // (see attributeRefMapFromItems' doc comment) — a GRN-linked PI line
         // needs this for its own serial picker's source-scoped lookup, same
         // reasoning as Purchase Return below.
-        this.lineRefItemIdMap.set(this.attributeRefMapFromItems(doc.items || []));
+          this.lineRefItemIdMap.set(this.purchaseInvoiceRefMapFromItems(doc.items || [], doc));
       };
       if (closeBeforeRows) setTimeout(applyRows, 0);
       else applyRows();
@@ -16644,12 +16771,14 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       const applyRows = () => {
         this.entryLineRowsKey.set(key);
         this.entryLineRows.set(rows);
-        // Previous:
-        // if (key === 'purchaseReturn' || key === 'goodsReceipt') {
-        //   this.lineRefItemIdMap.set(this.attributeRefMapFromItems(doc.items || []));
-        // }
+        
         if (key === 'goodsReceipt') {
-          this.lineRefItemIdMap.set(this.attributeRefMapFromItems(doc.items || []));
+          // 326: each GRN row also remembers its PO line, so posting updates the PO's received qty
+          const grnRefMap: Record<number, any> = { ...this.attributeRefMapFromItems(doc.items || []) };
+          (doc.items || []).forEach((item: any, i: number) => {
+            grnRefMap[i] = { ...(grnRefMap[i] || {}), poItemId: item.po_item_id ?? item.id ?? null };
+          });
+          this.lineRefItemIdMap.set(grnRefMap);
         } else if (key === 'purchaseReturn') {
           // 298: also carry the PI line's own qty / taxable / GST (see
           // lineRefItemIdMap's doc comment).
@@ -17379,17 +17508,20 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       return row;
     }
 
-    if (screenKey === 'goodsReceipt') {
+        if (screenKey === 'goodsReceipt') {
       // columns: Product, Variant, Attribute, UOM, Received Qty, Accepted Qty, Rate, Disc %, GST, Batch No, Serial No, Expiry Date, Amount
+      // 326: from a PO, Received Qty = what is still pending on the PO line; Accepted starts equal
+      // to it and the user lowers it for anything sent back.
       const variant = this.referenceItemVariantText(item);
       const attribute = this.referenceItemAttributeText(item);
+      const grnReceived = String(item?.received_qty ?? item?.pending_qty ?? item?.qty ?? requiredQty ?? '');
       const row = this.normalizeLineRow([
         product,
         variant,
         attribute,
         uom,
-        requiredQty,
-        receivedQty,
+        grnReceived,
+        grnReceived,
         rate,
         discount,
         gst,
@@ -17683,6 +17815,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       switch (this.config?.key) {
         case 'purchaseRequisition': return record.pr_number === docNo || record.prNumber === docNo;
         case 'requestForQuotation': return record.rfq_number === docNo || record.rfqNumber === docNo;
+        case 'purchaseOrder': return record.po_number === docNo || record.poNumber === docNo;
         case 'goodsReceipt': return record.grn_number === docNo || record.grnNumber === docNo;
         case 'purchaseInvoice': return record.pi_number === docNo || record.piNumber === docNo;
         default: return false;
@@ -20335,6 +20468,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       'estimation',
       'proformaInvoice',
       'salesQuotation',
+      'purchaseOrder',
       'purchaseInvoice',
       'goodsReceipt',
       'purchaseReturn',
@@ -21382,6 +21516,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       case 'materialIssueProduction':
       case 'productionEntry':
       case 'productionReturn': return this.manufacturingTransactionIsPostedForm();
+      case 'purchaseOrder': return this.normalizeKey(this.formValues()['status'] || 'draft') !== 'draft';
       default: return false;
     }
   }
@@ -21871,6 +22006,12 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   }
 
   private grnRecordForRow(row: string[]): any {
+
+    if (this.config?.key === 'purchaseOrder') {
+      const records = this.segmentFilteredRecords(this.savedRecordObjects());
+      return records.find(r => (r.po_number || r.poNumber) === row[0]) || null;
+    }
+
     if (this.config?.key === 'purchaseInvoice') {
       const records = this.segmentFilteredRecords(this.savedRecordObjects());
       return records.find(r => (r.pi_number || r.piNumber) === row[0]) || null;
@@ -21983,6 +22124,20 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     // transaction item table snapshots hsn_sac_code of its own.
     if (items.some(item => this.purchaseInvoiceItemHsn(item))) {
       columns.push({ key: 'hsn', label: 'HSN/SAC' });
+    }
+
+    if (this.config?.key === 'purchaseOrder') {
+      columns.push(
+        { key: 'uom', label: 'UOM' },
+        { key: 'qty', label: 'Qty' },
+        { key: 'rate', label: 'Rate' },
+        { key: 'disc_pct', label: 'Disc %' }
+      );
+      if (items.some(item => this.grnExpandedValue(item, 'gst_rate', 'gstRate'))) {
+        columns.push({ key: 'gst_rate', label: 'GST' });
+      }
+      columns.push({ key: 'amount', label: 'Amount' });
+      return columns;
     }
 
     if (isSalesDoc) {
@@ -22538,17 +22693,52 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     });
   }
 
-  // Saved transaction records cannot be edited or deleted from the records grid.
-  canEditOrDeleteRow(_row: string[]): boolean {
+  canEditOrDeleteRow(row: string[]): boolean {
     // Previous: only a company admin may edit/delete saved records.
     // if (!this.isAdmin()) return false;
+    // A Purchase Order can be opened again while it is still a draft.
+    if (this.config?.key === 'purchaseOrder') return this.normalizeKey(row[row.length - 1] || '') === 'draft';
     return this.config?.kind !== 'transaction';
+  }
+
+    /** PO status as the user sees it: "open" is shown as Posted. */
+  purchaseOrderStatusLabel(status: string | null | undefined): string {
+    const s = String(status || 'draft').toLowerCase();
+    return ({
+      draft: 'Draft', open: 'Posted', partially_received: 'Partially Received',
+      received: 'Received', closed: 'Closed', cancelled: 'Cancelled'
+    } as Record<string, string>)[s] ?? (s.charAt(0).toUpperCase() + s.slice(1));
+  }
+
+  /** GSTIN of the vendor picked on the Purchase Order (read-only in the header). */
+  purchaseOrderVendorGstin(): string {
+    const vendor = this.findVendorBySelection(this.formValues()['supplier']);
+    return this.partyPrimaryGstin(vendor) || '';
   }
 
   cancelRecordByRow(row: string[]): void {
     if (!this.canEditOrDeleteRow(row)) return;
     const record = this.findRecordByRow(row);
     if (!record?.id) return;
+    if (this.config?.key === 'purchaseOrder') {
+      if (!window.confirm(`Delete draft ${record.po_number || ''}?`)) return;
+      this.saveMsg.set('');
+      this.saveError.set('');
+      this.txService.setPurchaseOrderStatus(Number(record.id), 'cancel', 'Deleted while in Draft from the Purchase Order screen')
+        .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+          next: res => {
+            if (res.success) {
+              this.saveMsg.set('Draft deleted.');
+              this.loadApiRecords();
+              setTimeout(() => this.saveMsg.set(''), 3000);
+            } else {
+              this.saveError.set(res.message || 'Delete failed.');
+            }
+          },
+          error: err => this.saveError.set(this.apiErrorMessage(err, 'Delete failed.'))
+        });
+      return;
+    }
     // Stock Transfer: the purchase cancel endpoint routes 'STOCKTRANSFER' to
     // inventory.sp_delete_stock_transfer (migration 248), which deletes a draft.
     const purchaseType = this.config?.key === 'stockTransfer' ? 'STOCKTRANSFER' : this.purchaseDocType();
@@ -23432,25 +23622,20 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     }
 
     if (this.config?.key === 'purchaseOrder') {
-      this.txDocNumber.set(record.po_number || '');
-      this.formValues.set({
+        this.txDocNumber.set(record.po_number || '');
+        this.formValues.set({
         segment: record.segment_name || this.selectedSegment(),
         segmentId: record.segment_id ?? null,
         poNo: record.po_number || '',
         poDate: record.po_date || null,
         expectedDelivery: record.expected_delivery || null,
-        rfqId: record.rfq_id ?? null,
-        rfqReference: record.rfq_number || '',
-        linkedPr: record.rfq_number || '',
         vendorId: record.vendor_id ?? null,
         supplier: record.vendor_name || '',
-        warehouseId: record.warehouse_id ?? null,
-        receivingWarehouse: record.warehouse_name || '',
-        currency: record.currency || 'INR',
         paymentTerms: record.payment_terms || '',
         referenceNo: record.reference_no || '',
+        linkedPr: record.rfq_number || '',
         terms: record.terms_conditions || '',
-        status: cap(record.status || 'draft')
+        status: this.purchaseOrderStatusLabel(record.status)
       });
       this.entryLineRowsKey.set(this.config.key);
       this.entryLineRows.set((record.items || []).map((item: any) => this.normalizeLineRow([
@@ -23462,7 +23647,6 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         String(item.rate ?? ''),
         String(item.discount_pct ?? ''),
         String(item.gst_rate ?? ''),
-        item.warehouse_name || record.warehouse_name || '',
         String(item.amount ?? '')
       ])).concat((record.items || []).length ? [] : [this.blankLineRow()]));
       this.restoreLineGstModes(record.items || []);
@@ -23525,6 +23709,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.entryLineRows.set((record.items || []).map((item: any) => this.purchaseInvoiceItemToLineRow(item))
         .concat((record.items || []).length ? [] : [this.blankLineRow()]));
       this.restoreLineGstModes(record.items || []);
+      // 327: a reopened draft keeps each line's GRN link
+      this.lineRefItemIdMap.set(this.purchaseInvoiceRefMapFromItems(record.items || []));
       // A saved MRP / Selling Price reopens with its column switched on, so the
       // value stays visible and is not dropped on re-save (save only sends a
       // visible column).
@@ -23620,6 +23806,131 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       ])).concat((record.items || []).length ? [] : [this.blankLineRow()]));
     }
   }
+
+    /** 327: per-row reference data for PI rows made from GRN lines (attribute + GRN link). */
+  private purchaseInvoiceRefMapFromItems(items: any[], sourceDoc?: any): Record<number, any> {
+    const map: Record<number, any> = { ...this.attributeRefMapFromItems(items || []) };
+    (items || []).forEach((item: any, i: number) => {
+      const grnItemId = item?.grn_item_id ?? item?.grnItemId ?? (sourceDoc ? item?.id : null) ?? null;
+      map[i] = {
+        ...(map[i] || {}),
+        grnItemId: grnItemId != null ? Number(grnItemId) : null,
+        grnNumber: item?.grn_number ?? item?.grnNumber ?? sourceDoc?.doc_number ?? null
+      };
+    });
+    return map;
+  }
+
+  // ---- 327: several GRNs of one PO on one Purchase Invoice ----
+  readonly piCheckedGrnIds = signal<Set<number>>(new Set());
+
+  piGrnPoNumber(doc: any): string {
+    return doc?.po_number || doc?.poNumber || 'Direct';
+  }
+
+    // ---- 327: Purchase Invoice reference grouped by Purchase Order (same pattern as Sales Invoice) ----
+  /** The PO / direct GRN picked (from the dropdown or the picker), with its GRNs. */
+  readonly piSelectedGroupSnap = signal<{ key: string; kind: 'po' | 'grn'; label: string; poNumber: string; grns: any[] } | null>(null);
+
+  /** One group per PO (its GRNs), plus each direct GRN on its own; labels like the Sales Invoice's. */
+  private piGroupsFrom(docs: any[]): { key: string; kind: 'po' | 'grn'; label: string; poNumber: string; grns: any[] }[] {
+    const groups = new Map<string, { key: string; kind: 'po' | 'grn'; label: string; poNumber: string; grns: any[] }>();
+    for (const doc of docs || []) {
+      const poId = doc?.po_id ?? doc?.poId;
+      const key = poId ? `po:${poId}` : `grn:${doc.id}`;
+      if (!groups.has(key)) {
+        groups.set(key, { key, kind: poId ? 'po' : 'grn', label: '', poNumber: poId ? this.piGrnPoNumber(doc) : '', grns: [] });
+      }
+      groups.get(key)!.grns.push(doc);
+    }
+    return [...groups.values()].map(g => {
+      const grns = [...g.grns].sort((a, b) => String(a.doc_date).localeCompare(String(b.doc_date)) || Number(a.id) - Number(b.id));
+      const label = g.kind === 'po'
+        ? `${g.poNumber} · ${grns.length} GRN${grns.length > 1 ? 's' : ''} to invoice`
+        : `${grns[0].doc_number} · without Purchase Order`;
+      return { ...g, grns, label };
+    });
+  }
+
+  /** Groups for the 📋 picker (with its search box). */
+  piRefGroups() {
+    const term = this.normalizeKey(this.refPickerSearch() || '');
+    return this.piGroupsFrom(this.refPickerAvailableDocs()).filter(g => !term || this.normalizeKey(
+      [g.label, g.grns[0]?.party_name, ...g.grns.map((d: any) => d.doc_number)].join(' ')).includes(term));
+  }
+
+  /** Groups for the GRN Reference dropdown. */
+  private piDropdownGroups(field: InventoryField) {
+    return this.piGroupsFrom(this.transactionReferenceDocsForField(field) as any[]);
+  }
+
+  piSelectedGroup() {
+    return this.piSelectedGroupSnap();
+  }
+
+  piGroupGrnNumbers(g: { grns: any[] }): string {
+    return g.grns.map((d: any) => d.doc_number).join(', ');
+  }
+
+  /** Select (picker) or pick in the dropdown: the group's GRNs, all ticked, fill the invoice. */
+  selectPurchaseInvoiceGroup(g: { key: string; kind: 'po' | 'grn'; label: string; poNumber: string; grns: any[] }): void {
+    this.piSelectedGroupSnap.set(g);
+    this.piCheckedGrnIds.set(new Set(g.grns.map((d: any) => Number(d.id))));
+    this.applyPurchaseInvoiceGroupRows();
+  }
+
+  isPiGrnChecked(id: any): boolean {
+    return this.piCheckedGrnIds().has(Number(id));
+  }
+
+  togglePiGrn(id: any): void {
+    const next = new Set(this.piCheckedGrnIds());
+    next.has(Number(id)) ? next.delete(Number(id)) : next.add(Number(id));
+    this.piCheckedGrnIds.set(next);
+    this.applyPurchaseInvoiceGroupRows();
+  }
+
+  toggleAllPiGrns(): void {
+    const g = this.piSelectedGroup();
+    if (!g) return;
+    const all = g.grns.every((d: any) => this.piCheckedGrnIds().has(Number(d.id)));
+    this.piCheckedGrnIds.set(all ? new Set() : new Set(g.grns.map((d: any) => Number(d.id))));
+    this.applyPurchaseInvoiceGroupRows();
+  }
+
+  /** Header from the first ticked GRN, one invoice row per line of every ticked GRN. */
+  private applyPurchaseInvoiceGroupRows(): void {
+    const g = this.piSelectedGroup();
+    if (!g) return;
+    const docs = g.grns.filter((d: any) => this.piCheckedGrnIds().has(Number(d.id)));
+    if (!docs.length) {
+      this.entryLineRows.set([this.blankLineRow()]);
+      this.lineRefItemIdMap.set({});
+      this.lineSerialUnitsMap.set({});
+      this.formValues.update(v => ({ ...v, grnId: null }));
+      this.boundReferenceLabels.set([]);
+      return;
+    }
+    this.selectPurchaseReference(docs[0]);          // vendor, location, payment terms ... (closes the picker)
+    const items: any[] = [];
+    const rows: string[][] = [];
+    docs.forEach((d: any) => (d.items || []).forEach((item: any) => {
+      items.push({ ...item, grn_item_id: item?.grn_item_id ?? item?.id, grn_number: item?.grn_number ?? d.doc_number });
+      rows.push(this.referenceItemToLineRow(item, 'purchaseInvoice', d));
+    }));
+    // runs after selectPurchaseReference's own row fill (next tick)
+    setTimeout(() => {
+      this.entryLineRowsKey.set('purchaseInvoice');
+      this.entryLineRows.set(rows.length ? rows : [this.blankLineRow()]);
+      this.lineSerialUnitsMap.set(this.lineSerialMapFromItems(items));
+      this.lineRefItemIdMap.set(this.purchaseInvoiceRefMapFromItems(items));
+      // the dropdown shows the group (e.g. "PO-IN-26-00004 · 2 GRNs to invoice")
+      this.formValues.update(v => ({ ...v, grnId: docs[0].id, grnReference: g.label }));
+      this.boundReferenceLabels.set(docs.map((d: any) => d.doc_number));
+    }, 0);
+  }
+
+
 
   private applySalesRecordToForm(record: any): void {
     const cap = (s: string) => s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : 'Draft';
@@ -23738,7 +24049,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       // picking any reference) doesn't silently drop them.
       this.lineRefItemIdMap.set(
         Object.fromEntries((record.items || []).map((item: any, i: number) => [
-          i, { soItemId: item.so_item_id ?? null, dcItemId: item.dc_item_id ?? null }
+          i, { soItemId: item.so_item_id ?? null, dcItemId: item.dc_item_id ?? null, remarks: item.remarks ?? null }
         ]))
       );
       this.hydrateSoldSerialsForDcLinkedSalesInvoiceLines(record);
@@ -24705,11 +25016,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       };
     }
 
-    if (this.config?.key === 'purchaseOrder') {
+        if (this.config?.key === 'purchaseOrder') {
       const poVendor = this.findVendorBySelection(v['supplier'] || v['vendor']);
       const poVendorId = poVendor?.id ?? this.optionalNumber(v['vendorId']);
-      const poWarehouse = this.findWarehouseBySelection(v['receivingWarehouse'] || v['warehouse']);
-      const poWarehouseId = poWarehouse?.id ?? this.optionalNumber(v['warehouseId']);
       return {
         id: this.editingId(),
         segment_id: segmentId,
@@ -24717,16 +25026,12 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         vendor_id: poVendorId,
         vendor_name: poVendor?.vendor_name || v['supplier'] || v['vendor'] || null,
         vendor_gstin: this.partyPrimaryGstin(poVendor) || null,
-        rfq_id: this.optionalNumber(v['rfqId']),
-        rfq_number: v['rfqReference'] || v['linkedPr'] || null,
-        warehouse_id: poWarehouseId,
-        warehouse_name: poWarehouse?.warehouse_name || v['receivingWarehouse'] || null,
         po_number: docNo('poNo', 'PO Number'),
         po_date: docDate('poDate'),
-        expected_delivery: v['expectedDelivery'] || null,
-        currency: v['currency'] || 'INR',
+        expected_delivery: this.isoDateValue(v['expectedDelivery']) || null,
         payment_terms: v['paymentTerms'] || null,
         reference_no: v['referenceNo'] || null,
+        rfq_number: v['linkedPr'] || null,
         terms_conditions: v['terms'] || null,
         status: status(v['status'], 'draft'),
         items: this.purchasePoItems()
@@ -24765,7 +25070,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         grn_number: docNo('grnNo', 'GRN Number'),
         grn_date: docDate('grnDate'),
         vendor_invoice_no: v['vendorInvoiceNo'] || null,
-        vendor_invoice_dt: v['vendorInvoiceDate'] || null,
+        // a date-only string, so 02-Dec stays 02-Dec (a Date object is sent as UTC and lost a day)
+        vendor_invoice_dt: this.isoDateValue(v['vendorInvoiceDate']) || null,
         remarks: v['remarks'] || null,
         status: grnStatus,
         post: grnStatus === 'posted',
@@ -24999,7 +25305,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           ? (this.resolvedShipAddress(v) || null)
           : ([String(v['shipAddress'] || '').trim(), String(v['shipState'] || '').trim()].filter(Boolean).join(', ') || null),
         status: status(v['status'], 'draft'),
-        items
+        // keep each line's remark (the grid has no Remarks column; it comes from the saved line)
+        items: items.map((it: any, i: number) => ({ ...it, remarks: it.remarks || this.lineRefItemIdMap()[i]?.remarks || null }))
       };
     }
 
@@ -25837,7 +26144,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   // (sp_get_purchase_docs_for_ref) and 'return_qty' for a reopened return.
   private purchaseReturnRefMapFromItems(items: any[], qtyKey: 'invoice_qty' | 'return_qty'): Record<number, {
     attributeId?: number | null; attributeName?: string | null; attributeValue?: string | null;
-    piQty?: number | null; piTaxable?: number | null; piTax?: number | null;
+    piQty?: number | null; piTaxable?: number | null; piTax?: number | null;piItemId?: number | null;
   }> {
     const attrMap = this.attributeRefMapFromItems(items);
     const num = (value: any): number | null => {
@@ -25852,7 +26159,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         ...attrMap[i],
         piQty: num(item?.[qtyKey] ?? item?.[camel] ?? item?.qty),
         piTaxable: num(item?.taxable_amount ?? item?.taxableAmount),
-        piTax: num(item?.tax_amount ?? item?.taxAmount)
+        piTax: num(item?.tax_amount ?? item?.taxAmount),
+        piItemId: num(item?.pi_item_id ?? item?.piItemId ?? item?.id)
       };
     });
     return map;
@@ -26036,7 +26344,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         expiry_date: this.lineValue(row, ['expiry']) || null,
         warehouse_name: this.lineValue(row, ['warehouse', 'location']) || defaultWarehouse || null,
         amount: this.lineNumber(row, ['amount']) || taxPayload.amount,
-        remarks: this.lineValue(row, ['remarks']) || null
+        remarks: this.lineValue(row, ['remarks']) || null,
+        po_item_id: this.lineRefItemIdMap()[index]?.poItemId ?? null
       };
     });
   }
@@ -26099,7 +26408,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         expiry_date: this.lineValue(row, ['expiry']) || null,
         warranty_upto: this.isoDateValue(this.lineValue(row, ['warranty'])) || null,
         amount: this.lineNumber(row, ['amount']) || taxPayload.amount,
-        remarks: this.lineValue(row, ['remarks']) || null
+        remarks: this.lineValue(row, ['remarks']) || null,
+        // 327: the GRN line this invoice line bills (null for a direct invoice)
+        grn_item_id: this.lineRefItemIdMap()[index]?.grnItemId ?? null
       };
     });
   }
@@ -26146,7 +26457,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         tax_amount: breakup.taxAmount,
         return_amount: this.lineNumber(row, ['amount']) || breakup.total,
         return_reason: this.formValues()['returnReason'] || null,
-        serial_numbers: this.lineSerialUnitsMap()[index] || null
+        serial_numbers: this.lineSerialUnitsMap()[index] || null,
+        // 328: the PI line this return line takes back
+        pi_item_id: this.lineRefItemIdMap()[index]?.piItemId ?? null
       };
     });
   }
@@ -26804,7 +27117,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       }
       if (this.config?.key === 'purchaseOrder') {
         if (!hasValue(payload['vendor_name'])) return 'Supplier is required for Purchase Order.';
-        if (!hasValue(payload['warehouse_name'])) return 'Receiving Warehouse is required for Purchase Order.';
+        // if (!hasValue(payload['warehouse_name'])) return 'Receiving Warehouse is required for Purchase Order.';
       }
       if (this.config?.key === 'goodsReceipt') {
         if (!hasValue(payload['vendor_name'])) return 'Vendor is required for GRN.';
@@ -27195,16 +27508,14 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           String((r.items || []).length || 0),
           cap(r.status || 'draft')
         ]);
-      case 'purchaseOrder':
+        case 'purchaseOrder':
         return records.map(r => [
           r.po_number || '',
           r.po_date || '',
           r.vendor_name || '',
-          r.rfq_number || '',
-          r.warehouse_name || '',
           String((r.items || []).length || 0),
           `Rs. ${Number(r.total_amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
-          cap(r.status || 'draft')
+          this.purchaseOrderStatusLabel(r.status)
         ]);
       case 'goodsReceipt':
         return records.map(r => [

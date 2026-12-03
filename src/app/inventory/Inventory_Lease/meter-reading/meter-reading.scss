@@ -1,0 +1,32 @@
+/* Meter Readings. The shared inventory styles do the layout; only screen specifics here. */
+
+.mr-correcting > td {
+  background: var(--erp-row-selected-bg, rgba(245, 158, 11, 0.10));
+}
+
+.mr-void > td {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+.mr-counter {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.inventory-field-hint {
+  display: block;
+}
+
+.mr-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+
+  .erp-input { width: 100%; }
+}
+
+.mr-cancel { white-space: nowrap; }

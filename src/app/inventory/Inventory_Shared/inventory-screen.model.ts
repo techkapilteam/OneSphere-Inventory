@@ -1293,41 +1293,32 @@ export const proformaInvoiceConfig = transaction(
 export const purchaseOrderConfig = transaction(
   'purchaseOrder',
   'Purchase Order',
-  'Order materials, stock, project goods and services',
+  'Order goods and services from a vendor: what you need, how many and the expected rate',
   'pi pi-shopping-cart',
   [
     { name: 'Vendor Master', status: 'Ready' },
     { name: 'Product / Service Master', status: 'Ready' },
-    { name: 'Warehouse / Location Master', status: 'Ready' },
     { name: 'Purchase UOM conversion', status: 'Required' },
     { name: 'HSN/SAC', status: 'Ready' }
   ],
-  'Purchase Order used by Goods Receipt / Material Inward.',
+  'Save Draft while preparing; Post PO when it is final. Goods Receipt (GRN) is made against a posted PO.',
   {
     fields: [
       { key: 'poNo', label: 'PO No' },
       { key: 'poDate', label: 'PO Date', type: 'date' },
-      { key: 'expectedDelivery', label: 'Expected Delivery', type: 'date' },
-      { key: 'linkedPr', label: 'RFQ Reference' },
       { key: 'supplier', label: 'Party / Vendor', type: 'select', options: [], addMaster: 'Vendor' },
-      { key: 'receivingWarehouse', label: 'Receiving WH', type: 'select', options: INVENTORY_OPTIONS.locations, addMaster: 'Location' },
-      { key: 'currency', label: 'Currency', type: 'select', options: INVENTORY_OPTIONS.currencies },
+      { key: 'expectedDelivery', label: 'Expected Delivery', type: 'date' },
       { key: 'paymentTerms', label: 'Payment Terms', type: 'select', options: INVENTORY_OPTIONS.paymentTerms },
       { key: 'referenceNo', label: 'Reference No' },
+      { key: 'linkedPr', label: 'RFQ Reference' },
       { key: 'terms', label: 'Terms & Conditions', type: 'textarea' }
     ],
     lineTitle: 'Purchase Items',
-    lineColumns: ['Item / SKU', 'Variant', 'Attribute', 'UOM', 'Qty', 'Rate', 'Disc %', 'GST', 'Warehouse', 'Amount'],
-    lineRows: [
-      ['LED Display 32 inch', '', '', 'Box', '5', '90,000', '2', '18%', 'HYD Main WH', '5,31,000'],
-      ['Agro Seed Premium', 'Bag', '120', '1,850', '0', '5%', 'BLR Store', '2,33,100'],
-      ['Basmati Rice 25KG', 'Bag', '60', '2,250', '1', '5%', 'Main Kitchen Store', '1,40,333']
-    ],
-    columns: ['PO No', 'PO Date', 'Supplier', 'RFQ Ref', 'Receiving WH', 'Items', 'Amount', 'Status'],
-    rows: [
-      ['PO-1001', '08-May-2026', 'ElectroMart Supplies', 'HYD Main WH', '2', 'Rs. 6,51,360', 'Draft'],
-      ['PO-1002', '07-May-2026', 'Aero Labs', 'Manufacturing Store', '1', 'Rs. 1,20,360', 'Approved']
-    ]
+    // Variant / Attribute stay in the data; the product picker shows them under the product name
+    lineColumns: ['Item / SKU', 'Variant', 'Attribute', 'UOM', 'Qty', 'Rate', 'Disc %', 'GST', 'Amount'],
+    lineRows: [],
+    columns: ['PO No', 'PO Date', 'Vendor', 'Items', 'Amount', 'Status'],
+    rows: []
   }
 );
 
