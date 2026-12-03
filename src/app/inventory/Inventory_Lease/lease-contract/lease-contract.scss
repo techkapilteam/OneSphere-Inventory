@@ -1,0 +1,64 @@
+/* Lease Contracts. The shared inventory styles do the layout; only screen specifics here. */
+
+.lc-editing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.lc-row-open > td {
+  background: var(--erp-row-selected-bg, rgba(59, 130, 246, 0.08));
+}
+
+.lc-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &.lc-disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+}
+
+.lc-site-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 90px;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lc-slabs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 4px;
+}
+
+.lc-slab-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  input {
+    width: 130px;
+  }
+}
+
+.lc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lc-meta {
+  margin-top: 8px;
+}
+
+.inventory-field-hint {
+  display: block;
+}

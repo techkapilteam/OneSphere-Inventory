@@ -1,0 +1,581 @@
+<div class="module-page inventory-page">
+    <div class="inventory-shell">
+        <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+        <section class="inventory-section">
+            <div class="inventory-form-locked-wrap" [class.inventory-form-locked]="lcReadOnly()"
+                [attr.inert]="lcReadOnly() ? '' : null">
+
+                @if (lcEditing(); as edit) {
+                <div class="lc-editing-bar">
+                    <span><strong>{{ edit.contractNo }}</strong> · <span class="erp-badge"
+                            [ngClass]="lcStatusClass(edit.status)">{{ lcStatusLabels[edit.status] }}</span></span>
+                    @if (!lcFullEdit()) {
+                    <span class="inventory-field-hint">Active contract: terms are locked; you can extend the end date,
+                        change remarks and add assets.</span>
+                    }
+                </div>
+                }
+
+                <!-- Header -->
+                <div class="inventory-transaction-header">
+                    <div class="erp-form-group">
+                        <label class="erp-label">Contract No</label>
+                        <input class="erp-input" type="text" readonly [value]="lcEditing()?.contractNo || ''"
+                            placeholder="Auto" />
+                    </div>
+                    @if (bodyFieldByKey('customer'); as field) {
+                    <div class="erp-form-group inventory-header-col-6">
+                        <label class="erp-label">Customer <span class="text-danger">*</span></label>
+                        <div class="inventory-field-with-add">
+                            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
+                                [items]="field.options || []" [searchable]="true" [clearable]="true"
+                                [ngModel]="formFieldValue(field)" (ngModelChange)="collectFormField(field.key, $event)"
+                                [disabled]="!lcFullEdit()" placeholder="Search name or phone">
+                            </ng-select>
+                            @if (field.addMaster && lcFullEdit()) {
+                            <button type="button" class="erp-btn btn-white btn-icon" [title]="'Add ' + field.addMaster"
+                                (click)="openFieldAddMaster(field)">
+                                <i class="pi pi-plus"></i>
+                            </button>
+                            }
+                        </div>
+                        @if (lcCustomerAddress(); as addr) {
+                        <small class="inventory-field-hint"><i class="pi pi-map-marker"></i> {{ addr }}</small>
+                        }
+                    </div>
+                    }
+                    <div class="erp-form-group">
+                        <label class="erp-label">Start Date <span class="text-danger">*</span></label>
+                        <div class="inventory-date-wrap">
+                            <p-datepicker [ngModel]="lcHeader().startDate"
+                                (ngModelChange)="lcSetHeader('startDate', $event)"
+                                [ngModelOptions]="{ standalone: true }" [disabled]="!lcFullEdit()" dateFormat="dd-M-yy"
+                                placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body"
+                                styleClass="w-100"
+                                inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                            <i class="pi pi-calendar inventory-date-icon"></i>
+                        </div>
+                    </div>
+                    <div class="erp-form-group">
+                        <label class="erp-label">End Date</label>
+                        <div class="inventory-date-wrap">
+                            <p-datepicker [ngModel]="lcHeader().endDate"
+                                (ngModelChange)="lcSetHeader('endDate', $event)" [ngModelOptions]="{ standalone: true }"
+                                [minDate]="lcHeader().startDate" [showClear]="true" dateFormat="dd-M-yy"
+                                placeholder="Open-ended" [readonlyInput]="true" [showIcon]="false" appendTo="body"
+                                styleClass="w-100"
+                                inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                            <i class="pi pi-calendar inventory-date-icon"></i>
+                        </div>
+                    </div>
+                    <div class="erp-form-group">
+                        <label class="erp-label">Billing Cycle</label>
+                        <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="lcCycleOptions"
+                            bindLabel="label" bindValue="value" [searchable]="false" [clearable]="false"
+                            [disabled]="!lcFullEdit()" [ngModel]="lcHeader().billingCycle"
+                            (ngModelChange)="lcSetHeader('billingCycle', $event)"></ng-select>
+                    </div>
+                    <div class="erp-form-group">
+                        <label class="erp-label">Billing Mode</label>
+                        <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="lcModeOptions"
+                            bindLabel="label" bindValue="value" [searchable]="false" [clearable]="false"
+                            [disabled]="!lcFullEdit()" [ngModel]="lcHeader().billingMode"
+                            (ngModelChange)="lcSetHeader('billingMode', $event)"></ng-select>
+                    </div>
+                    <div class="erp-form-group">
+                        <label class="erp-label">Security Deposit (₹)</label>
+                        <input class="erp-input" type="number" min="0" step="0.01" [disabled]="!lcFullEdit()"
+                            [ngModel]="lcHeader().securityDeposit"
+                            (ngModelChange)="lcSetHeader('securityDeposit', $event)" />
+                    </div>
+                    <div class="erp-form-group">
+                        <label class="erp-label">Rent Escalation % / year</label>
+                        <input class="erp-input" type="number" min="0" max="100" step="0.01" [disabled]="!lcFullEdit()"
+                            [ngModel]="lcHeader().escalationPct"
+                            (ngModelChange)="lcSetHeader('escalationPct', $event)" />
+                    </div>
+                    <div class="erp-form-group" style="grid-column: 1 / -1">
+                        <label class="erp-label">Remarks</label>
+                        <input class="erp-input" type="text" [ngModel]="lcHeader().remarks"
+                            (ngModelChange)="lcSetHeader('remarks', $event)" />
+                    </div>
+                </div>
+
+                <!-- Assets -->
+                <div class="inventory-line-items grn-grid-compact">
+                    <div class="inventory-line-title">
+                        <div>
+                            <strong>Leased Assets</strong>
+                            <span>One row per machine. The serial can be chosen now or at handover. Rent is per billing
+                                cycle; meters bill usage.</span>
+                        </div>
+                        <div class="inventory-line-title-actions">
+                            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add asset"
+                                (click)="lcAddAsset()"><i class="pi pi-plus"></i></button>
+                        </div>
+                    </div>
+                    <div class="tbl-wrap">
+                        <table class="erp-table compact">
+                            <thead>
+                                <tr>
+                                    <th class="text-center" style="width:90px">Actions</th>
+                                    <th class="text-center" style="width:44px">S.No</th>
+                                    <th style="min-width:220px">Asset</th>
+                                    <th style="min-width:170px">Serial / Asset No</th>
+                                    <th style="min-width:200px">Installation Site</th>
+                                    <th style="min-width:110px">Rent / cycle (₹)</th>
+                                    <th style="min-width:170px">Rent Item</th>
+                                    <th style="min-width:150px">Meters</th>
+                                    <th style="width:110px">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for (a of lcAssets(); track $index; let i = $index) {
+                                @let locked = lcAssetLocked(i);
+                                <tr [class.lc-row-open]="lcOpenMeters() === i">
+                                    <td class="text-center">
+                                        <div class="inventory-row-actions">
+                                            @if (!locked) {
+                                            <button type="button" class="erp-btn btn-white btn-icon btn-sm"
+                                                title="Remove" (click)="lcRemoveAsset(i)"><i
+                                                    class="pi pi-trash"></i></button>
+                                            }
+                                        </div>
+                                    </td>
+                                    <td class="text-center">{{ i + 1 }}</td>
+                                    <td>
+                                        @if (locked) { <span class="inventory-grid-static-value">{{ a.productName
+                                            }}</span> }
+                                        @else {
+                                        <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select"
+                                            appendTo="body" [items]="lcLeasable()" bindLabel="productName"
+                                            bindValue="productId" [searchable]="true" [clearable]="true"
+                                            [ngModel]="a.productId" (ngModelChange)="lcSetAssetProduct(i, $event)"
+                                            placeholder="Pick asset">
+                                            <ng-template ng-option-tmp let-item="item">
+                                                {{ item.productName }}
+                                                <small class="inventory-field-hint">{{ item.serialTracked ?
+                                                    item.serials.length + ' free' : 'stock ' + item.inStockQty
+                                                    }}</small>
+                                            </ng-template>
+                                        </ng-select>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (locked) { <span class="inventory-grid-static-value">{{ a.serialNo ||
+                                            a.assetRef || 'At handover' }}</span> }
+                                        @else if (a.productId && lcProduct(a.productId)?.serialTracked) {
+                                        <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select"
+                                            appendTo="body" [items]="lcSerialOptionsByRow()[i]" bindLabel="serialNo"
+                                            bindValue="serialUnitId" [searchable]="true" [clearable]="true"
+                                            [ngModel]="a.serialUnitId" (ngModelChange)="lcSetAssetSerial(i, $event)"
+                                            placeholder="At handover"></ng-select>
+                                        } @else {
+                                        <input class="erp-input inventory-grid-input" type="text"
+                                            [disabled]="!a.productId" placeholder="Asset number" [ngModel]="a.assetRef"
+                                            (ngModelChange)="lcPatchAsset(i, { assetRef: $event })" />
+                                        }
+                                    </td>
+                                    <td>
+                                        <label class="lc-check" [class.lc-disabled]="locked">
+                                            <input type="checkbox" [disabled]="locked" [checked]="a.siteSameAsCustomer"
+                                                (change)="lcPatchAsset(i, { siteSameAsCustomer: $any($event.target).checked })" />
+                                            Customer's address
+                                        </label>
+                                        @if (!a.siteSameAsCustomer) {
+                                        <input class="erp-input inventory-grid-input mt-1" type="text"
+                                            placeholder="Installation address" [disabled]="locked"
+                                            [ngModel]="a.siteAddress"
+                                            (ngModelChange)="lcPatchAsset(i, { siteAddress: $event })" />
+                                        <div class="lc-site-row">
+                                            <input class="erp-input inventory-grid-input" type="text" placeholder="City"
+                                                [disabled]="locked" [ngModel]="a.siteCity"
+                                                (ngModelChange)="lcPatchAsset(i, { siteCity: $event })" />
+                                            <input class="erp-input inventory-grid-input" type="text"
+                                                placeholder="State *" [disabled]="locked" [ngModel]="a.siteState"
+                                                (ngModelChange)="lcPatchAsset(i, { siteState: $event })" />
+                                            <input class="erp-input inventory-grid-input" type="text"
+                                                placeholder="Pincode" maxlength="6" [disabled]="locked"
+                                                [ngModel]="a.sitePincode"
+                                                (ngModelChange)="lcPatchAsset(i, { sitePincode: $event })" />
+                                        </div>
+                                        }
+                                    </td>
+                                    <td>
+                                        <input class="erp-input inventory-grid-input" type="number" min="0" step="0.01"
+                                            placeholder="0" [disabled]="locked" [ngModel]="a.rentAmount"
+                                            (ngModelChange)="lcPatchAsset(i, { rentAmount: $event })" />
+                                    </td>
+                                    <td>
+                                        <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select"
+                                            appendTo="body" [items]="lcChargeItems()" bindLabel="productName"
+                                            bindValue="productId" [searchable]="true" [clearable]="true"
+                                            [disabled]="locked" [ngModel]="a.rentProductId"
+                                            (ngModelChange)="lcPatchAsset(i, { rentProductId: $event })"
+                                            placeholder="Lease Rental (default)"></ng-select>
+                                    </td>
+                                    <td>
+                                        <button type="button" class="erp-btn btn-white btn-sm"
+                                            (click)="lcToggleMeters(i)">
+                                            <i class="pi pi-gauge"></i> {{ a.meters.length }} · {{ lcMeterSummary(a) }}
+                                        </button>
+                                    </td>
+                                    <td>
+                                        <span class="erp-badge" [ngClass]="lcStatusClass(a.status || 'planned')">{{
+                                            lcStatusLabels[a.status || 'planned'] }}</span>
+                                    </td>
+                                </tr>
+
+                                <!-- Meters of this asset -->
+                                @if (lcOpenMeters() === i) {
+                                <tr class="pr-expand-tr">
+                                    <td colspan="9">
+                                        <div class="pr-expand-content">
+                                            <div class="pr-expand-hdr">
+                                                <i class="pi pi-gauge"></i>
+                                                <span>Meters of {{ a.productName || 'this asset' }} {{ a.serialNo ? '('
+                                                    + a.serialNo + ')' : '' }}</span>
+                                            </div>
+                                            <table class="pr-expand-items-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th class="text-center" style="width:60px">Actions</th>
+                                                        <th style="width:170px">Meter Type</th>
+                                                        <th style="width:220px">Charge Item (invoice line)</th>
+                                                        <th style="width:120px">Opening Reading</th>
+                                                        <th style="width:110px">Rate / unit</th>
+                                                        <th style="width:110px">Free units / cycle</th>
+                                                        <th style="width:120px">Minimum / cycle (₹)</th>
+                                                        <th style="width:100px">Slabs</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @for (m of a.meters; track $index; let j = $index) {
+                                                    @let r = lcRate(m);
+                                                    <tr>
+                                                        <td class="text-center">
+                                                            @if (!locked) {
+                                                            <button type="button"
+                                                                class="erp-btn btn-white btn-icon btn-sm"
+                                                                title="Remove meter" (click)="lcRemoveMeter(i, j)"><i
+                                                                    class="pi pi-trash"></i></button>
+                                                            }
+                                                        </td>
+                                                        <td>
+                                                            <ng-select
+                                                                class="erp-ng-select inventory-ng-select inventory-grid-select"
+                                                                appendTo="body"
+                                                                [items]="lcMeterTypeOptionsByRow()[i][j]"
+                                                                bindLabel="meterName" bindValue="id" [searchable]="true"
+                                                                [clearable]="false" [disabled]="locked"
+                                                                [ngModel]="m.meterDefId"
+                                                                (ngModelChange)="lcPatchMeter(i, j, { meterDefId: $event })"
+                                                                placeholder="B/W copies ..."></ng-select>
+                                                        </td>
+                                                        <td>
+                                                            <ng-select
+                                                                class="erp-ng-select inventory-ng-select inventory-grid-select"
+                                                                appendTo="body" [items]="lcChargeItems()"
+                                                                bindLabel="productName" bindValue="productId"
+                                                                [searchable]="true" [clearable]="false"
+                                                                [disabled]="locked" [ngModel]="m.chargeProductId"
+                                                                (ngModelChange)="lcPatchMeter(i, j, { chargeProductId: $event })"
+                                                                placeholder="Black & White Copies ..."></ng-select>
+                                                        </td>
+                                                        <td><input class="erp-input inventory-grid-input" type="number"
+                                                                min="0" [disabled]="locked" [ngModel]="m.openingReading"
+                                                                (ngModelChange)="lcPatchMeter(i, j, { openingReading: $event })" />
+                                                        </td>
+                                                        <td>
+                                                            @if (r.slabs.length) { <span
+                                                                class="inventory-grid-static-value">by slabs</span> }
+                                                            @else {
+                                                            <input class="erp-input inventory-grid-input" type="number"
+                                                                min="0" step="0.0001" [disabled]="locked"
+                                                                [ngModel]="r.rate"
+                                                                (ngModelChange)="lcPatchRate(i, j, { rate: $event })" />
+                                                            }
+                                                        </td>
+                                                        <td><input class="erp-input inventory-grid-input" type="number"
+                                                                min="0" [disabled]="locked" [ngModel]="r.freeQty"
+                                                                (ngModelChange)="lcPatchRate(i, j, { freeQty: $event })" />
+                                                        </td>
+                                                        <td><input class="erp-input inventory-grid-input" type="number"
+                                                                min="0" step="0.01" [disabled]="locked"
+                                                                [ngModel]="r.minCharge"
+                                                                (ngModelChange)="lcPatchRate(i, j, { minCharge: $event })" />
+                                                        </td>
+                                                        <td>
+                                                            <button type="button" class="erp-btn btn-white btn-sm"
+                                                                (click)="lcToggleSlabs(i, j)">
+                                                                <i class="pi pi-sliders-h"></i> {{ r.slabs.length ||
+                                                                'Add' }}
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                    @if (lcOpenSlabs() === lcSlabKey(i, j)) {
+                                                    <tr>
+                                                        <td colspan="8">
+                                                            <div class="lc-slabs">
+                                                                <div class="inventory-field-hint">
+                                                                    Price per {{ m.unitName || 'unit' }} for each band
+                                                                    of <strong>billable</strong> usage (after the free
+                                                                    units).
+                                                                    Leave "to" empty on the last slab for no upper
+                                                                    limit. With slabs, the flat rate is not used.
+                                                                </div>
+                                                                @for (s of r.slabs; track $index; let k = $index) {
+                                                                <div class="lc-slab-row">
+                                                                    <span>From</span>
+                                                                    <input class="erp-input" type="number" min="0"
+                                                                        [disabled]="locked" [ngModel]="s.fromQty"
+                                                                        (ngModelChange)="lcPatchSlab(i, j, k, { fromQty: $event })" />
+                                                                    <span>to</span>
+                                                                    <input class="erp-input" type="number" min="0"
+                                                                        placeholder="no limit" [disabled]="locked"
+                                                                        [ngModel]="s.toQty"
+                                                                        (ngModelChange)="lcPatchSlab(i, j, k, { toQty: $event === '' ? null : $event })" />
+                                                                    <span>@ ₹</span>
+                                                                    <input class="erp-input" type="number" min="0"
+                                                                        step="0.0001" [disabled]="locked"
+                                                                        [ngModel]="s.slabRate"
+                                                                        (ngModelChange)="lcPatchSlab(i, j, k, { slabRate: $event })" />
+                                                                    @if (!locked) {
+                                                                    <button type="button"
+                                                                        class="erp-btn btn-white btn-icon btn-sm"
+                                                                        title="Remove slab"
+                                                                        (click)="lcRemoveSlab(i, j, k)"><i
+                                                                            class="pi pi-times"></i></button>
+                                                                    }
+                                                                </div>
+                                                                }
+                                                                @if (!locked) {
+                                                                <button type="button" class="erp-btn btn-white btn-sm"
+                                                                    (click)="lcAddSlab(i, j)"><i class="pi pi-plus"></i>
+                                                                    Add slab</button>
+                                                                }
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                    }
+                                                    } @empty {
+                                                    <tr>
+                                                        <td colspan="8" class="text-center inventory-field-hint">No
+                                                            meters: rent only. Add a meter to bill usage (copies, hours
+                                                            ...).</td>
+                                                    </tr>
+                                                    }
+                                                </tbody>
+                                            </table>
+                                            @if (!locked) {
+                                            <div class="grn-expand-actions">
+                                                <button type="button" class="erp-btn btn-white btn-sm"
+                                                    (click)="lcAddMeter(i)" [disabled]="!lcCanAddMeter(i)">
+                                                    <i class="pi pi-plus"></i> Add meter
+                                                </button>
+                                            </div>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                                }
+                                } @empty {
+                                <tr>
+                                    <td colspan="9" class="text-center">No assets yet. Click + to add the first machine.
+                                    </td>
+                                </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="inventory-form-actions">
+                <button type="button" class="erp-btn btn-white" (click)="lcClear()"><i class="pi pi-times"></i>
+                    Clear</button>
+                @if (!lcReadOnly()) {
+                @if (lcFullEdit()) {
+                <button type="button" class="erp-btn btn-white" [disabled]="lcSaving()" (click)="lcSave(false)">
+                    <i [class]="lcSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-save'"></i> {{ lcEditing() ? 'Update
+                    Draft' : 'Save Draft' }}
+                </button>
+                <button type="button" class="erp-btn btn-primary" [disabled]="lcSaving()" (click)="lcSave(true)">
+                    <i [class]="lcSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-check-circle'"></i> Save & Activate
+                </button>
+                } @else {
+                <button type="button" class="erp-btn btn-primary" [disabled]="lcSaving()" (click)="lcSave(false)">
+                    <i [class]="lcSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-save'"></i> Update Contract
+                </button>
+                }
+                }
+            </div>
+        </section>
+
+        <!-- Saved contracts -->
+        <section class="inventory-section">
+            <div class="inventory-section-title">
+                <div>
+                    <h3>Lease Contracts</h3>
+                    <p>Expand a contract to see its assets and meters; Edit loads it into the form.</p>
+                </div>
+            </div>
+            <div class="erp-table-toolbar tbl-toolbar-flush">
+                <span class="inventory-grid-range">{{ lcFilteredContracts().length }} of {{ lcContracts().length
+                    }}</span>
+                <div class="grid-export-actions">
+                    <select class="inventory-grid-page-size" [ngModel]="lcStatusFilter()"
+                        (ngModelChange)="lcStatusFilter.set($event); lcLoadContracts()">
+                        <option value="">All statuses</option>
+                        <option value="draft">Draft</option>
+                        <option value="active">Active</option>
+                        <option value="suspended">Suspended</option>
+                        <option value="expired">Expired</option>
+                        <option value="terminated">Terminated</option>
+                        <option value="closed">Closed</option>
+                        <option value="cancelled">Cancelled</option>
+                    </select>
+                    <input class="erp-input inventory-grid-search" type="text"
+                        placeholder="Search contract, customer, asset" [ngModel]="lcSearch()"
+                        (ngModelChange)="lcSearch.set($event)" />
+                </div>
+            </div>
+            <div class="tbl-wrap">
+                <table class="erp-table compact">
+                    <thead>
+                        <tr>
+                            <th class="text-center" style="width:130px">Actions</th>
+                            <th>Contract</th>
+                            <th>Customer</th>
+                            <th>Leased Items</th>
+                            <th>Period</th>
+                            <th>Billing</th>
+                            <th class="text-end">Rent / cycle</th>
+                            <th>Assets</th>
+                            <th>Status</th>
+                            <th style="width:220px"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (lcLoading()) {
+                        <tr>
+                            <td colspan="10" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...</td>
+                        </tr>
+                        } @else {
+                        @for (c of lcFilteredContracts(); track c.id) {
+                        <tr [class.lc-row-open]="lcEditing()?.id === c.id">
+                            <td class="text-center">
+                                <div class="inventory-row-actions">
+                                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Show assets"
+                                        (click)="lcToggleExpand(c.id)">
+                                        <i class="pi" [class.pi-chevron-down]="lcExpanded()[c.id]"
+                                            [class.pi-chevron-right]="!lcExpanded()[c.id]"></i>
+                                    </button>
+                                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit"
+                                        (click)="lcEdit(c.id)"
+                                        [disabled]="!['draft', 'active', 'suspended'].includes(c.status)"><i
+                                            class="pi pi-pencil"></i></button>
+                                </div>
+                            </td>
+                            <td><strong>{{ c.contractNo }}</strong><br><small class="inventory-field-hint">{{
+                                    lcDate(c.contractDate) }}</small></td>
+                            <td>{{ c.customerName }}</td>
+                            <td>{{ c.leaseItems || '-' }}</td>
+                            <td>{{ lcDate(c.startDate) }} → {{ c.endDate ? lcDate(c.endDate) : 'open' }}</td>
+                            <td>{{ c.billingCycle }} / {{ c.billingMode }}</td>
+                            <td class="text-end">{{ c.rentTotal | number:'1.2-2' }}</td>
+                            <td>{{ c.onLeaseCount }} / {{ c.assetCount }} on lease · {{ c.meterCount }} meters</td>
+                            <td><span class="erp-badge" [ngClass]="lcStatusClass(c.status)">{{ lcStatusLabels[c.status]
+                                    }}</span></td>
+                            <td>
+                                <div class="lc-actions">
+                                    @if (c.status === 'draft') {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'activate')">Activate</button>
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'cancel')">Cancel</button>
+                                    }
+                                    @if (c.status === 'active') {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'suspend')">Suspend</button>
+                                    }
+                                    @if (c.status === 'suspended') {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'resume')">Resume</button>
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                        @if (lcExpanded()[c.id]) {
+                        <tr class="pr-expand-tr">
+                            <td colspan="10">
+                                <div class="pr-expand-content">
+                                    @if (lcIsExpanding(c.id)) {
+                                    <span class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i>
+                                        Loading...</span>
+                                    } @else if (lcExpandedContract(c.id); as d) {
+                                    <div class="pr-expand-hdr"><i class="pi pi-list"></i><span>Assets of {{ d.contractNo
+                                            }}</span></div>
+                                    <table class="pr-expand-items-table">
+                                        <thead>
+                                            <tr>
+                                                <th>#</th>
+                                                <th>Asset</th>
+                                                <th>Serial / No</th>
+                                                <th>Site</th>
+                                                <th class="text-end">Rent</th>
+                                                <th>Meters & rates</th>
+                                                <th>Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @for (a of d.assets; track a.id) {
+                                            <tr>
+                                                <td>{{ a.lineNo }}</td>
+                                                <td><strong>{{ a.productName }}</strong></td>
+                                                <td>{{ a.serialNo || a.assetRef || 'At handover' }}</td>
+                                                <td>{{ a.siteSameAsCustomer ? "Customer's address" : [a.siteAddress,
+                                                    a.siteCity, a.siteState].join(', ') }}</td>
+                                                <td class="text-end">{{ a.rentAmount | number:'1.2-2' }} @if
+                                                    (a.rentProductName) { <small class="inventory-field-hint">{{
+                                                        a.rentProductName }}</small> }</td>
+                                                <td>
+                                                    @for (m of a.meters; track m.id) {
+                                                    <div><strong>{{ m.meterName }}</strong> ({{ m.chargeProductName }}):
+                                                        from {{ m.openingReading }} · {{ lcRateText(m) }}</div>
+                                                    } @empty { - }
+                                                </td>
+                                                <td><span class="erp-badge"
+                                                        [ngClass]="lcStatusClass(a.status || 'planned')">{{
+                                                        lcStatusLabels[a.status || 'planned'] }}</span></td>
+                                            </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                    <div class="inventory-field-hint lc-meta">
+                                        Deposit ₹{{ d.securityDeposit | number:'1.2-2' }} · Escalation {{
+                                        d.escalationPct }}% / year · Branch {{ d.branchName || '-' }}
+                                        @for (s of d.suspensions; track s.id) { · Suspended {{ lcDate(s.fromDate) }} →
+                                        {{ s.toDate ? lcDate(s.toDate) : 'now' }} ({{ s.reason }}) }
+                                        @if (d.remarks) { · {{ d.remarks }} }
+                                    </div>
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                        }
+                        } @empty {
+                        <tr>
+                            <td colspan="10" class="text-center">No lease contracts yet.</td>
+                        </tr>
+                        }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+
+<app-inventory-quick-add-modal [host]="quickAddHost"></app-inventory-quick-add-modal>

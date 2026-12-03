@@ -663,6 +663,8 @@ export interface PurchaseRefDoc {
   so_id?: number;
   so_number?: string;
   grn_id?: number;
+  po_id?: number | null;
+  po_number?: string | null;
   status: string;
   remarks?: string;
   items: any[];
@@ -2011,6 +2013,10 @@ export class InventoryTransactionsService {
     );
   }
 
+    setPurchaseOrderStatus(id: number, action: 'post' | 'reopen' | 'cancel' | 'close', reason?: string | null): Observable<ApiResponse<any>> {
+    return this.http.post<ApiResponse<any>>(this.url(`purchase-orders/${id}/status`), { action, reason: reason ?? null }, { headers: this.headers() });
+  }
+
   cancelDoc(docType: string, docId: number, reason?: string): Observable<ApiResponse<any>> {
     return this.http.post<ApiResponse<any>>(
       this.url('cancel'),
@@ -2144,6 +2150,11 @@ export class InventoryTransactionsService {
       branch_id: r?.branchId ?? r?.branch_id,
       branch_name: r?.branchName || r?.branch_name,
       remarks: r?.remarks, status: r?.status || 'draft', created_at: r?.createdAt || r?.created_at,
+      // Notes and transport: without these, opening a draft (and Post from the list) sent them back empty
+      customer_notes: r?.customerNotes ?? r?.customer_notes ?? null,
+      internal_notes: r?.internalNotes ?? r?.internal_notes ?? null,
+      transport_mode: r?.transportMode ?? r?.transport_mode ?? null,
+      vehicle_no: r?.vehicleNo ?? r?.vehicle_no ?? null,
       // Whole-rupee round off (migration 275). Without it a reprint from the
       // list (Duplicate for Recipient) printed with no round off.
       round_off: Number(r?.roundOff ?? r?.round_off ?? 0) || 0,
@@ -2932,6 +2943,9 @@ export class InventoryTransactionsService {
           so_id: (r as any).soId ?? (r as any).so_id,
           so_number: (r as any).soNumber || (r as any).so_number,
           grn_id: (r as any).grnId ?? (r as any).grn_id,
+          // 327: a GRN's Purchase Order (the PI picker groups GRNs by PO)
+          po_id: (r as any).poId ?? (r as any).po_id ?? null,
+          po_number: (r as any).poNumber || (r as any).po_number || null,
           status: (r as any).status || '', remarks: (r as any).remarks,
           items: (r as any).items || [],
           kit_items: (r as any).kitItems || (r as any).kit_items || [],

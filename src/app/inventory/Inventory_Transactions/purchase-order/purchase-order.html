@@ -4,433 +4,334 @@
 
     <section class="inventory-section">
       @if (isApiWired()) {
-        <div class="product-segment-bar">
-          <span class="product-segment-bar-label"><i class="pi pi-briefcase"></i> Business Segment</span>
-          @if (segmentCount === 1) {
-            <span class="erp-badge badge-info">{{ segmentOptions[0] }}</span>
-          } @else {
-            <ng-select class="erp-ng-select inventory-ng-select product-segment-select" appendTo="body"
-              [items]="segmentOptions" [searchable]="false" [clearable]="false"
-              [ngModel]="selectedSegment()" (ngModelChange)="onSegmentChangedByUser($event)"
-              placeholder="Select Segment">
+      <div class="product-segment-bar">
+        <span class="product-segment-bar-label"><i class="pi pi-briefcase"></i> Business Segment</span>
+        @if (segmentCount === 1) {
+        <span class="erp-badge badge-info">{{ segmentOptions[0] }}</span>
+        } @else {
+        <ng-select class="erp-ng-select inventory-ng-select product-segment-select" appendTo="body"
+          [items]="segmentOptions" [searchable]="false" [clearable]="false" [ngModel]="selectedSegment()"
+          (ngModelChange)="onSegmentChangedByUser($event)" placeholder="Select Segment">
+        </ng-select>
+        }
+        @if (segmentBarTransactionReferenceField(); as refField) {
+        <div class="product-segment-reference">
+          <label class="erp-label">{{ refField.label }}</label>
+          <div [class.inventory-reference-picker-field]="transactionReferencePickerButtonVisible(refField)">
+            @if (transactionReferenceUsesSelect(refField)) {
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
+              [items]="transactionReferenceOptions(refField)" [searchable]="true" [clearable]="true"
+              [virtualScroll]="true" [ngModel]="formFieldValue(refField)"
+              (ngModelChange)="selectTransactionReference(refField, $event)" [placeholder]="fieldTypingHint(refField)">
             </ng-select>
-          }
-          @if (segmentBarTransactionReferenceField(); as refField) {
-            <div class="product-segment-reference">
-              <label class="erp-label">{{ refField.label }}</label>
-              <div [class.inventory-reference-picker-field]="transactionReferencePickerButtonVisible(refField)">
-                @if (transactionReferenceUsesSelect(refField)) {
-                  <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                    [items]="transactionReferenceOptions(refField)"
-                    [searchable]="true" [clearable]="true" [virtualScroll]="true"
-                    [ngModel]="formFieldValue(refField)"
-                    (ngModelChange)="selectTransactionReference(refField, $event)"
-                    [placeholder]="fieldTypingHint(refField)">
-                  </ng-select>
-                } @else {
-                  <input class="erp-input" type="text"
-                    [ngModel]="formFieldValue(refField)"
-                    (ngModelChange)="collectFormField(refField.key, $event)"
-                    [placeholder]="fieldTypingHint(refField)" />
-                }
-                @if (transactionReferencePickerButtonVisible(refField)) {
-                  <button type="button" class="erp-btn btn-white btn-icon inventory-reference-picker-btn"
-                    [title]="transactionReferencePickerTitle(refField)" [disabled]="transactionReferenceLoading()"
-                    (click)="openPurchaseReferencePicker()">
-                    <i [class]="transactionReferenceLoading() ? 'pi pi-spin pi-spinner' : 'pi pi-list'"></i>
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
-      }
-
-      @if (showTransactionHeader()) {
-        <div class="inventory-transaction-header">
-          @if (transactionNumberField(); as numField) {
-            <div class="erp-form-group">
-              <label class="erp-label">{{ numField.label }}</label>
-              <input class="erp-input" type="text"
-                readonly
-                [ngModel]="transactionNumberValue(numField)"
-                (ngModelChange)="collectFormField(numField.key, $event)"
-                [placeholder]="transactionNumberPlaceholder(numField)" />
-            </div>
-          }
-          @if (transactionDateField(); as dateField) {
-            <div class="erp-form-group">
-              <label class="erp-label">{{ dateField.label }}</label>
-              <div class="inventory-date-wrap">
-                <p-datepicker
-                  [ngModel]="transactionDateValue(dateField)"
-                  (ngModelChange)="collectFormField(dateField.key, $event)"
-                  [ngModelOptions]="{ standalone: true }"
-                  [maxDate]="maxTransactionDate"
-                  [minDate]="minTransactionDate()"
-                  dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY"
-                  [readonlyInput]="true" [showIcon]="false" appendTo="body"
-                  styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100">
-                </p-datepicker>
-                <i class="pi pi-calendar inventory-date-icon"></i>
-              </div>
-            </div>
-          }
-          @if (procurementVendorHeaderField(); as vendorField) {
-            <div class="erp-form-group procurement-vendor-col">
-              <label class="erp-label">{{ vendorField.label }}</label>
-              <div class="inventory-field-with-add">
-                <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                  [items]="procurementVendorHeaderOptions(vendorField)"
-                  [searchable]="true" [clearable]="true"
-                  [ngModel]="formFieldValue(vendorField)"
-                  (ngModelChange)="collectFormField(vendorField.key, $event); maybeAutoCode(vendorField.key, $event)"
-                  [placeholder]="fieldTypingHint(vendorField)">
-                </ng-select>
-                @if (vendorField.addMaster) {
-                  <button type="button" class="erp-btn btn-white btn-icon"
-                    [title]="'Add ' + vendorField.addMaster"
-                    (click)="openAddMaster(vendorField.addMaster, vendorField.key)">
-                    <i class="pi pi-plus"></i>
-                  </button>
-                }
-              </div>
-            </div>
-          }
-          @if (transactionReferenceField(); as refField) {
-            <div class="erp-form-group">
-              <label class="erp-label">{{ refField.label }}</label>
-              @if (transactionReferenceUsesSelect(refField)) {
-                <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                  [items]="transactionReferenceOptions(refField)"
-                  [searchable]="true" [clearable]="true"
-                  [ngModel]="formFieldValue(refField)"
-                  (ngModelChange)="selectTransactionReference(refField, $event)"
-                  [placeholder]="fieldTypingHint(refField)">
-                </ng-select>
-              } @else {
-                <input class="erp-input" type="text"
-                  [ngModel]="formFieldValue(refField)"
-                  (ngModelChange)="collectFormField(refField.key, $event)"
-                  [placeholder]="fieldTypingHint(refField)" />
-              }
-            </div>
-          }
-        </div>
-      }
-
-      <div class="inventory-form-grid">
-        @for (field of bodyDisplayFields(); track field.key) {
-          <div class="erp-form-group" [class.span-2]="field.type === 'textarea'">
-            <label class="erp-label">{{ field.label }}</label>
-            <div class="inventory-field-with-add">
-              @if (isStatusSwitchField(field) || isYesNoSwitchField(field)) {
-                <label class="inventory-labeled-switch" [class.status]="isStatusSwitchField(field)" [class.yes-no]="isYesNoSwitchField(field)">
-                  <input type="checkbox" [checked]="fieldSwitchChecked(field)" (change)="setFieldSwitchChecked(field, $any($event.target).checked)" />
-                  <span class="inventory-switch-track">
-                    <span class="switch-text switch-on">{{ fieldSwitchOnLabel(field) }}</span>
-                    <span class="switch-text switch-off">{{ fieldSwitchOffLabel(field) }}</span>
-                  </span>
-                </label>
-              } @else if (field.type === 'select' || field.type === 'multiselect') {
-                <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                  [items]="field.options || []" [searchable]="true" [clearable]="true"
-                  [multiple]="field.type === 'multiselect'"
-                  [closeOnSelect]="field.type !== 'multiselect'"
-                  [ngModel]="formFieldValue(field)"
-                  (ngModelChange)="collectFormField(field.key, $event); maybeAutoCode(field.key, $event)"
-                  [placeholder]="fieldTypingHint(field)">
-                </ng-select>
-              } @else if (field.type === 'date') {
-                <div class="inventory-date-wrap">
-                  <p-datepicker
-                    [ngModel]="formFieldValue(field)"
-                    (ngModelChange)="collectFormField(field.key, $event)"
-                    [ngModelOptions]="{ standalone: true }"
-                    [maxDate]="bodyDateFieldMaxDate(field)"
-                    dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY"
-                    [readonlyInput]="true" [showIcon]="false" appendTo="body"
-                    styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100">
-                  </p-datepicker>
-                  <i class="pi pi-calendar inventory-date-icon"></i>
-                </div>
-              } @else if (field.type === 'number') {
-                <input class="erp-input" type="number"
-                  [ngModel]="formFieldValue(field)"
-                  (ngModelChange)="collectFormField(field.key, $event)"
-                  [placeholder]="fieldTypingHint(field)" />
-              } @else if (field.type === 'textarea') {
-                <textarea class="erp-input" rows="2"
-                  [ngModel]="formFieldValue(field)"
-                  (ngModelChange)="collectFormField(field.key, $event)"
-                  [placeholder]="fieldTypingHint(field)"></textarea>
-              } @else {
-                <input class="erp-input" type="text"
-                  [ngModel]="formFieldValue(field)"
-                  (ngModelChange)="collectFormField(field.key, $event)"
-                  [placeholder]="fieldTypingHint(field)" />
-              }
-              @if (field.addMaster) {
-                <button type="button" class="erp-btn btn-white btn-icon"
-                  [title]="'Add ' + field.addMaster"
-                  (click)="openFieldAddMaster(field)">
-                  <i class="pi pi-plus"></i>
-                </button>
-              }
-            </div>
+            } @else {
+            <input class="erp-input" type="text" [ngModel]="formFieldValue(refField)"
+              (ngModelChange)="collectFormField(refField.key, $event)" [placeholder]="fieldTypingHint(refField)" />
+            }
+            @if (transactionReferencePickerButtonVisible(refField)) {
+            <button type="button" class="erp-btn btn-white btn-icon inventory-reference-picker-btn"
+              [title]="transactionReferencePickerTitle(refField)" [disabled]="transactionReferenceLoading()"
+              (click)="openPurchaseReferencePicker()">
+              <i [class]="transactionReferenceLoading() ? 'pi pi-spin pi-spinner' : 'pi pi-list'"></i>
+            </button>
+            }
           </div>
+        </div>
         }
       </div>
+      }
 
-      <app-inventory-transport-details [host]="this"></app-inventory-transport-details>
+      <div class="inventory-form-locked-wrap" [class.inventory-form-locked]="isCurrentRecordPosted()"
+        [attr.inert]="isCurrentRecordPosted() ? '' : null">
+        <!-- Header: number, date, vendor, GSTIN, delivery, payment terms, reference -->
+        <div class="inventory-transaction-header">
+          @if (transactionNumberField(); as numField) {
+          <div class="erp-form-group">
+            <label class="erp-label">{{ numField.label }}</label>
+            <input class="erp-input" type="text" readonly [ngModel]="transactionNumberValue(numField)"
+              (ngModelChange)="collectFormField(numField.key, $event)"
+              [placeholder]="transactionNumberPlaceholder(numField)" />
+          </div>
+          }
+          @if (transactionDateField(); as dateField) {
+          <div class="erp-form-group">
+            <label class="erp-label">{{ dateField.label }}</label>
+            <div class="inventory-date-wrap">
+              <p-datepicker [ngModel]="transactionDateValue(dateField)"
+                (ngModelChange)="collectFormField(dateField.key, $event)" [ngModelOptions]="{ standalone: true }"
+                [maxDate]="maxTransactionDate" [minDate]="minTransactionDate()" dateFormat="dd-M-yy"
+                placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body" styleClass="w-100"
+                inputStyleClass="erp-input inventory-date-input w-100">
+              </p-datepicker>
+              <i class="pi pi-calendar inventory-date-icon"></i>
+            </div>
+          </div>
+          }
+          @if (procurementVendorHeaderField(); as vendorField) {
+          <div class="erp-form-group procurement-vendor-col">
+            <label class="erp-label">Vendor <span class="text-danger">*</span></label>
+            <div class="inventory-field-with-add">
+              <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
+                [items]="procurementVendorHeaderOptions(vendorField)" [searchable]="true" [clearable]="true"
+                [ngModel]="formFieldValue(vendorField)"
+                (ngModelChange)="collectFormField(vendorField.key, $event); maybeAutoCode(vendorField.key, $event)"
+                placeholder="Search vendor name or phone">
+              </ng-select>
+              <button type="button" class="erp-btn btn-white btn-icon"
+                [title]="formFieldValue(vendorField) ? 'Edit this vendor' : 'Add Vendor'"
+                (click)="openAddMaster('Vendor', vendorField.key)">
+                <i class="pi pi-plus"></i>
+              </button>
+            </div>
+          </div>
+          }
+          @if (formValues()['supplier']) {
+          <div class="erp-form-group">
+            <label class="erp-label">Vendor GSTIN</label>
+            <input class="erp-input" type="text" readonly [value]="purchaseOrderVendorGstin() || 'Unregistered'"
+              title="From the vendor master." />
+          </div>
+          }
+          <div class="erp-form-group">
+            <label class="erp-label">Expected Delivery</label>
+            <div class="inventory-date-wrap">
+              <p-datepicker
+                [ngModel]="formFieldValue({ key: 'expectedDelivery', label: 'Expected Delivery', type: 'date' })"
+                (ngModelChange)="collectFormField('expectedDelivery', $event)" [ngModelOptions]="{ standalone: true }"
+                dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body"
+                styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100">
+              </p-datepicker>
+              <i class="pi pi-calendar inventory-date-icon"></i>
+            </div>
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Payment Terms</label>
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="paymentTermResolvedOptions"
+              [searchable]="true" [clearable]="true" [ngModel]="formValues()['paymentTerms'] || ''"
+              (ngModelChange)="collectFormField('paymentTerms', $event)" placeholder="Select payment terms">
+            </ng-select>
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Reference No</label>
+            <input class="erp-input" type="text" placeholder="e.g. vendor quotation no."
+              [ngModel]="formValues()['referenceNo'] || ''" (ngModelChange)="collectFormField('referenceNo', $event)" />
+          </div>
+        </div>
 
-      @if (config.lineColumns?.length) {
-        <div class="inventory-line-items grn-grid-compact">
+        <!-- Items -->
+        @if (config.lineColumns?.length) {
+        <div class="inventory-line-items grn-grid-compact purchase-order-line-grid"
+          [class.inventory-line-items-fullscreen]="isLineGridFullscreen()">
           <div class="inventory-line-title">
             <div>
               <strong>{{ config.lineTitle || 'Line Items' }}</strong>
-              <span>Add, edit or remove rows directly here before saving this document.</span>
+              <span>The products you are ordering, with quantity and the expected rate. Amount is calculated.</span>
             </div>
-            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" aria-label="Add row" (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+            <div class="inventory-line-title-actions">
+              <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" aria-label="Add row"
+                (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+              <button type="button" class="erp-btn btn-white btn-icon btn-sm"
+                [title]="isLineGridFullscreen() ? 'Exit full screen' : 'Full screen'"
+                (click)="toggleLineGridFullscreen()"><i
+                  [class]="isLineGridFullscreen() ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i></button>
+            </div>
           </div>
           <div class="tbl-wrap">
+            @let renderedColumns = lineGridRenderColumns();
+            @let rowViews = entryLineRowViews();
             <table class="erp-table compact inventory-resizable-table">
               <thead>
                 <tr>
                   <th class="text-center">Actions</th>
-                  @for (column of config.lineColumns || []; track column) {
-                    <th [class]="lineGridColumnCssClass(column)" [style.width]="lineGridColumnWidthPx(column)">
-                      {{ column }}
-                      <span class="inventory-col-resize-handle" title="Drag to resize column" (mousedown)="startLineGridColumnResize($event, column)"></span>
-                    </th>
+                  <th class="text-center">S.No</th>
+                  @for (column of renderedColumns; track column) {
+                  <th [class]="lineGridColumnCssClass(column)" [style.width]="lineGridColumnWidthPx(column)">
+                    {{ lineGridColumnHeader(column) }}
+                    <span class="inventory-col-resize-handle" title="Drag to resize column"
+                      (mousedown)="startLineGridColumnResize($event, column)"></span>
+                  </th>
                   }
                 </tr>
               </thead>
               <tbody>
                 @for (row of directEntryLineRows(); track $index; let rowIndex = $index) {
-                  <tr>
-                    <td class="text-center">
-                      <div class="inventory-row-actions">
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row" (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
-                      </div>
-                    </td>
-                    @let rowView = entryLineRowViews()[rowIndex];
-                    @for (column of config.lineColumns || []; track column; let columnIndex = $index) {
-                      @let cellView = rowView?.columns?.[columnIndex];
-                      <td [class]="lineGridColumnCssClass(column)" [class.inventory-hint-anchor]="cellView?.stockHint || cellView?.priceHint">
-                        @if (column.toLowerCase() === 'attribute') {
-                          @if (rowView?.attrSelections?.length) {
-                            <div class="inventory-attr-cell">
-                              @for (attr of rowView?.attrSelections || []; track attr.name) {
-                                <div class="inventory-attr-item">
-                                  <span class="inventory-attr-label">{{ attr.name }}</span>
-                                  @if (attr.isAuto) {
-                                    <span class="erp-badge badge-info">{{ attr.value || '' }}</span>
-                                  } @else {
-                                    <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select inventory-attr-select" appendTo="body"
-                                      [items]="attr.options" [searchable]="false" [clearable]="false"
-                                      [ngModel]="attr.value" (ngModelChange)="setLineAttrValue(rowIndex, attr.name, $event)"
-                                      placeholder="Select">
-                                    </ng-select>
-                                  }
-                                </div>
-                              }
-                            </div>
-                          } @else {
-                            <span class="inventory-grid-empty-hint"></span>
-                          }
-                        } @else if (lineGridColumnIsGstValue(column)) {
-                          <div class="inventory-gst-cell" [class.inventory-gst-cell--included]="lineGstIncluded(rowIndex)">
-                            <span class="inventory-gst-rate-pill">{{ lineGridGstPercentText(row, column) }}</span>
-                            <div class="inventory-gst-mode-toggle" [title]="'GST ' + lineGstModeLabel(rowIndex)">
-                              <button type="button" [class.active]="!lineGstIncluded(rowIndex)" (click)="setLineGstMode(rowIndex, false)">Excl</button>
-                              <button type="button" [class.active]="lineGstIncluded(rowIndex)" (click)="setLineGstMode(rowIndex, true)">Incl</button>
-                            </div>
-                          </div>
-                        } @else if (cellView?.options?.length) {
-                          <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select" appendTo="body"
-                            [items]="cellView?.options || []"
-                            [searchable]="true" [clearable]="false"
-                            [multiple]="cellView?.usesMultiSelect"
-                            [closeOnSelect]="!cellView?.usesMultiSelect"
-                            [ngModel]="cellView?.controlValue"
-                            (ngModelChange)="setEntryLineCell(rowIndex, columnIndex, $event)"
-                            [placeholder]="cellView?.placeholder || ''">
-                          </ng-select>
-                        } @else {
-                          <input class="erp-input inventory-grid-input"
-                            [type]="cellView?.inputType"
-                            [ngModel]="cellView?.controlValue"
-                            (ngModelChange)="setEntryLineCell(rowIndex, columnIndex, $event)"
-                            [placeholder]="cellView?.placeholder || ''" />
-                        }
-                        @if (cellView?.stockHint; as stockHint) {
-                          <small [class]="cellView?.stockHintClass">
-                            <i class="pi pi-info-circle" style="font-size:9px"></i> {{ stockHint }}
-                          </small>
-                        }
-                        @if (cellView?.priceHint; as priceHint) {
-                          @if (!isPriceHintDismissed(rowIndex, priceHint.fingerprint)) {
-                            <small [class]="transactionPriceHintClass(priceHint)">
-                              <i class="pi" [class.pi-exclamation-triangle]="priceHint.severity !== 'info'" [class.pi-info-circle]="priceHint.severity === 'info'" style="font-size:9px"></i>
-                              {{ priceHint.message }}
-                              <button type="button" class="inventory-price-hint-close" title="Dismiss" (click)="dismissPriceHint(rowIndex, priceHint.fingerprint)">
-                                <i class="pi pi-times"></i>
-                              </button>
-                            </small>
-                          }
-                        }
-                        @if (lineGridColumnIsProduct(column)) {
-                          @if (lineColumnAppliesToRow(row, 'Variant')) {
-                            <div class="inventory-line-subcell">
-                              @let variantColumnIndex = lineGridSourceColumnIndex('Variant');
-                              @let variantCellView = variantColumnIndex >= 0 ? rowView?.columns?.[variantColumnIndex] : null;
-                              @if (lineGridCellReadonly(rowIndex, row, 'Variant')) {
-                                <small class="inventory-grid-subtitle">{{ lineGridReadonlyCellText(rowIndex, row, 'Variant', variantCellView, rowView) }}</small>
-                              } @else if (variantCellView?.options?.length) {
-                                <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select inventory-grid-select-sm" appendTo="body"
-                                  [items]="variantCellView?.options || []" [searchable]="true" [clearable]="false"
-                                  [ngModel]="variantCellView?.controlValue"
-                                  (ngModelChange)="setEntryLineCell(rowIndex, variantColumnIndex, $event)"
-                                  placeholder="Variant">
-                                </ng-select>
-                              }
-                            </div>
-                          }
-                          @for (attr of rowView?.attrSelections || []; track attr.name) {
-                            <div class="inventory-line-subcell">
-                              @if (attr.isAuto) {
-                                <small class="inventory-grid-subtitle">{{ attr.name }}: {{ attr.value || '' }}</small>
-                              } @else {
-                                <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select inventory-grid-select-sm inventory-attr-select" appendTo="body"
-                                  [items]="attr.options" [searchable]="false" [clearable]="false"
-                                  [ngModel]="attr.value" (ngModelChange)="setLineAttrValue(rowIndex, attr.name, $event)"
-                                  [placeholder]="attr.name">
-                                </ng-select>
-                              }
-                            </div>
-                          }
-                        }
-                      </td>
+                <tr>
+                  <td class="text-center">
+                    <div class="inventory-row-actions">
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row"
+                        (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row"
+                        (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
+                    </div>
+                  </td>
+                  <td class="text-center">{{ rowIndex + 1 }}</td>
+                  @let rowView = rowViews[rowIndex];
+                  @for (column of renderedColumns; track column) {
+                  @let columnIndex = lineGridSourceColumnIndex(column);
+                  @let cellView = columnIndex >= 0 ? rowView?.columns?.[columnIndex] : null;
+                  @let cellApplies = lineGridColumnAppliesToRow(row, rowIndex, column, rowView);
+                  <td [class]="lineGridColumnCssClass(column)" [class.inventory-hint-anchor]="cellView?.priceHint">
+                    @if (!cellApplies) {
+                    <span class="inventory-grid-na"> N/A </span>
+                    } @else if (lineGridCellReadonly(rowIndex, row, column)) {
+                    <span class="inventory-grid-static-value">{{ lineGridReadonlyCellText(rowIndex, row, column,
+                      cellView, rowView) || '' }}</span>
+                    } @else if (lineGridColumnIsProduct(column)) {
+                    <app-inventory-line-product-picker [host]="this" [rowIndex]="rowIndex" [column]="column"
+                      [productColumnIndex]="columnIndex" [variantColumnIndex]="lineGridSourceColumnIndex('Variant')"
+                      [attributeColumnIndex]="lineGridSourceColumnIndex('Attribute')">
+                    </app-inventory-line-product-picker>
+                    } @else if (lineGridColumnIsAttributeValue(column)) {
+                    @if (lineGridAttributeSelection(rowView, column); as attr) {
+                    @if (attr.isAuto) {
+                    <span class="inventory-grid-static-value">{{ attr.value || '' }}</span>
+                    } @else {
+                    <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select inventory-attr-select"
+                      appendTo="body" [items]="attr.options" [searchable]="false" [clearable]="false"
+                      [ngModel]="attr.value" (ngModelChange)="setLineAttrValue(rowIndex, attr.name, $event)"
+                      placeholder="Select">
+                    </ng-select>
                     }
-                  </tr>
+                    } @else {
+                    <span class="inventory-grid-empty-hint"></span>
+                    }
+                    } @else if (lineGridColumnIsGstValue(column)) {
+                    <div class="inventory-gst-cell" [class.inventory-gst-cell--included]="lineGstIncluded(rowIndex)">
+                      <span class="inventory-gst-rate-pill">{{ lineGridGstPercentText(row, column) }}</span>
+                      <div class="inventory-gst-mode-toggle" [title]="'GST ' + lineGstModeLabel(rowIndex)">
+                        <button type="button" [class.active]="!lineGstIncluded(rowIndex)"
+                          (click)="setLineGstMode(rowIndex, false)">Excl</button>
+                        <button type="button" [class.active]="lineGstIncluded(rowIndex)"
+                          (click)="setLineGstMode(rowIndex, true)">Incl</button>
+                      </div>
+                    </div>
+                    } @else if (cellView?.options?.length) {
+                    <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select" appendTo="body"
+                      [items]="cellView?.options || []" [searchable]="true" [clearable]="false"
+                      [multiple]="cellView?.usesMultiSelect" [closeOnSelect]="!cellView?.usesMultiSelect"
+                      [ngModel]="cellView?.controlValue"
+                      (ngModelChange)="setEntryLineCell(rowIndex, columnIndex, $event)"
+                      [placeholder]="cellView?.placeholder || ''">
+                    </ng-select>
+                    } @else {
+                    <input class="erp-input inventory-grid-input" [type]="cellView?.inputType"
+                      [ngModel]="cellView?.controlValue"
+                      (ngModelChange)="setEntryLineCell(rowIndex, columnIndex, $event)"
+                      [placeholder]="cellView?.placeholder || ''" />
+                    }
+                    @if (cellApplies && cellView?.priceHint; as priceHint) {
+                    @if (!isPriceHintDismissed(rowIndex, priceHint.fingerprint)) {
+                    <small [class]="transactionPriceHintClass(priceHint)">
+                      <i class="pi" [class.pi-exclamation-triangle]="priceHint.severity !== 'info'"
+                        [class.pi-info-circle]="priceHint.severity === 'info'" style="font-size:9px"></i>
+                      {{ priceHint.message }}
+                      <button type="button" class="inventory-price-hint-close" title="Dismiss"
+                        (click)="dismissPriceHint(rowIndex, priceHint.fingerprint)">
+                        <i class="pi pi-times"></i>
+                      </button>
+                    </small>
+                    }
+                    }
+                  </td>
+                  }
+                </tr>
                 }
               </tbody>
               <tfoot>
+                @let footerTotals = lineFooterTotals();
                 <tr class="inventory-line-total-row">
                   <td class="text-center"></td>
-                  @for (column of config.lineColumns || []; track column; let first = $first) {
-                    <td>
-                      @if (first) {
-                        <strong>Total</strong>
-                      } @else {
-                        <strong>{{ lineFooterCellText(column) }}</strong>
-                      }
-                    </td>
+                  <td></td>
+                  @for (column of renderedColumns; track column) {
+                  <td>
+                    @if (column === 'Item / SKU') {
+                    <strong>Total</strong>
+                    } @else if (column === 'Rate') {
+                    <strong [title]="'Total Value (Qty x Rate)'">{{ footerTotals.value }}</strong>
+                    } @else if (column === 'Disc %') {
+                    <strong [title]="'Total Discount'">{{ footerTotals.discount }}</strong>
+                    } @else if (column === 'GST') {
+                    <strong [title]="'GST Total'">{{ footerTotals.gst }}</strong>
+                    } @else if (column === 'Amount') {
+                    <strong>{{ lineColumnTotalByColumn(column) }}</strong>
+                    }
+                  </td>
                   }
                 </tr>
               </tfoot>
             </table>
           </div>
         </div>
-      }
+        }
+
+        <div class="inventory-form-grid">
+          <div class="erp-form-group span-2">
+            <label class="erp-label">Terms &amp; Conditions</label>
+            <textarea class="erp-input" rows="2" placeholder="Delivery, warranty, packing ..."
+              [ngModel]="formValues()['terms'] || ''" (ngModelChange)="collectFormField('terms', $event)"></textarea>
+          </div>
+        </div>
+      </div>
 
       @if (saveError()) {
-        <div class="inventory-save-error">
-          <span>{{ saveError() }}</span>
-          <button type="button" class="inventory-alert-close" (click)="saveError.set('')" aria-label="Dismiss"><i class="pi pi-times"></i></button>
-        </div>
+      <div class="inventory-save-error">
+        <span>{{ saveError() }}</span>
+        <button type="button" class="inventory-alert-close" (click)="saveError.set('')" aria-label="Dismiss"><i
+            class="pi pi-times"></i></button>
+      </div>
       }
       @if (saveMsg()) {
-        <div class="inventory-save-msg">
-          <span>{{ saveMsg() }}</span>
-          <button type="button" class="inventory-alert-close" (click)="saveMsg.set('')" aria-label="Dismiss"><i class="pi pi-times"></i></button>
-        </div>
+      <div class="inventory-save-msg">
+        <span>{{ saveMsg() }}</span>
+        <button type="button" class="inventory-alert-close" (click)="saveMsg.set('')" aria-label="Dismiss"><i
+            class="pi pi-times"></i></button>
+      </div>
       }
 
       <div class="inventory-form-actions">
-        <button type="button" class="erp-btn btn-white" (click)="clearConfigForm()"><i class="pi pi-times"></i> Clear</button>
-        <button type="button" class="erp-btn btn-primary" [disabled]="isSaving()" (click)="saveConfigRecord()">
-          <i [class]="isSaving() ? 'pi pi-spin pi-spinner' : editingId() ? 'pi pi-check' : 'pi pi-plus'"></i>
-          {{ isSaving() ? 'Saving...' : editingId() ? 'Update' : 'Save' }}
+        <button type="button" class="erp-btn btn-white" (click)="clearConfigForm()"><i class="pi pi-times"></i>
+          Clear</button>
+        <button type="button" class="erp-btn btn-white" [disabled]="isSaving() || isCurrentRecordPosted()"
+          (click)="saveConfigRecord('draft')">
+          <i [class]="isSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-save'"></i>
+          {{ isSaving() ? 'Saving...' : editingId() ? 'Update Draft' : 'Save Draft' }}
+        </button>
+        <button type="button" class="erp-btn btn-primary" [disabled]="isSaving() || isCurrentRecordPosted()"
+          (click)="saveConfigRecord('posted')">
+          <i [class]="isSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-check-circle'"></i>
+          {{ isSaving() ? 'Posting...' : 'Post PO' }}
         </button>
       </div>
-
-      @if (config.columns?.length && currentEntryRows().length > 0 && !config.lineColumns?.length) {
-        <div class="inventory-current-entries">
-          <div class="inventory-line-title">
-            <div>
-              <strong>Current Entries To Save</strong>
-              <span>Rows added from the form stay here temporarily until final Save.</span>
-            </div>
-            <span class="erp-badge badge-warning">Temporary</span>
-          </div>
-          <div class="tbl-wrap">
-            <table class="erp-table compact">
-              <thead>
-                <tr>
-                  <th class="text-center">Actions</th>
-                  @for (column of config.columns || []; track column; let columnIndex = $index) {
-                    <th class="inventory-sortable-th">
-                      <button type="button" class="inventory-sort-btn" (click)="sortBy('currentEntries', columnIndex)">
-                        <span>{{ column }}</span>
-                        <i [class]="sortIcon('currentEntries', columnIndex)"></i>
-                      </button>
-                    </th>
-                  }
-                </tr>
-              </thead>
-              <tbody>
-                @for (row of gridRows('currentEntries', currentEntryRows()); track $index) {
-                  <tr>
-                    <td class="text-center">
-                      <div class="inventory-row-actions">
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove" [attr.data-index]="$index"><i class="pi pi-trash"></i></button>
-                      </div>
-                    </td>
-                    @for (cell of row.slice(0, (config.columns || []).length); track $index) {
-                      <td>{{ cell }}</td>
-                    }
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-          <div class="inventory-form-actions inventory-final-actions">
-            <button type="button" class="erp-btn btn-white" (click)="clearConfigForm()"><i class="pi pi-times"></i> Cancel</button>
-            <button type="button" class="erp-btn btn-primary" [disabled]="isSaving()" (click)="saveConfigRecord()"><i class="pi pi-check"></i> Save All</button>
-          </div>
-        </div>
-      }
     </section>
 
+    <!-- Saved Purchase Orders -->
     <section class="inventory-section">
       <div class="inventory-section-title">
         <div>
-          <h3>{{ config.recordTitle || (config.kind === 'transaction' ? 'Existing Saved Transactions' : 'Existing Saved Records') }}</h3>
-          <p>{{ config.recordSubtitle || 'Records saved earlier. Click Edit to load a record back into the form.' }}</p>
+          <h3>Purchase Orders</h3>
+          <p>Drafts can be opened again with ✏️; a posted PO is final and goods are received against it with a GRN.</p>
         </div>
       </div>
       <div class="erp-table-toolbar tbl-toolbar-flush">
         <span class="inventory-grid-range">{{ gridPageRangeLabel('records', liveRows()) }}</span>
         <div class="grid-export-actions">
-          <button type="button" class="erp-btn btn-white btn-sm" title="Search" (click)="toggleGridSearch('records')"><i class="pi pi-search"></i></button>
+          <button type="button" class="erp-btn btn-white btn-sm" title="Search" (click)="toggleGridSearch('records')"><i
+              class="pi pi-search"></i></button>
           @if (isGridSearchOpen('records')) {
-            <input class="erp-input inventory-grid-search" type="text" placeholder="Search grid"
-              [ngModel]="gridSearchText()" (ngModelChange)="setGridSearchText($event)" />
-          }
-          @if (showGridToolbarExportIcons()) {
-            <button type="button" class="erp-btn btn-white btn-sm" title="Print"><i class="pi pi-print"></i></button>
-            <button type="button" class="erp-btn btn-white btn-sm" title="Export PDF"><i class="pi pi-file-pdf"></i></button>
-            <button type="button" class="erp-btn btn-white btn-sm" title="Export Excel"><i class="pi pi-file-excel"></i></button>
+          <input class="erp-input inventory-grid-search" type="text" placeholder="Search grid"
+            [ngModel]="gridSearchText()" (ngModelChange)="setGridSearchText($event)" />
           }
           <span class="inventory-grid-divider"></span>
           <div class="inventory-grid-pager">
-            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Previous page" [disabled]="!canGoPrevGridPage('records')" (click)="goPrevGridPage('records')"><i class="pi pi-chevron-left"></i></button>
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Previous page"
+              [disabled]="!canGoPrevGridPage('records')" (click)="goPrevGridPage('records')"><i
+                class="pi pi-chevron-left"></i></button>
             <span class="inventory-grid-pager-label">{{ gridPageRangeLabel('records', liveRows()) }}</span>
-            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Next page" [disabled]="!canGoNextGridPage('records', liveRows())" (click)="goNextGridPage('records', liveRows())"><i class="pi pi-chevron-right"></i></button>
-            <select class="inventory-grid-page-size" [value]="gridPageSize('records')" (change)="setGridPageSize('records', +$any($event.target).value)">
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Next page"
+              [disabled]="!canGoNextGridPage('records', liveRows())" (click)="goNextGridPage('records', liveRows())"><i
+                class="pi pi-chevron-right"></i></button>
+            <select class="inventory-grid-page-size" [value]="gridPageSize('records')"
+              (change)="setGridPageSize('records', +$any($event.target).value)">
               <option value="10">10 / page</option>
               <option value="25">25 / page</option>
               <option value="50">50 / page</option>
@@ -444,30 +345,93 @@
             <tr>
               <th class="text-center">Actions</th>
               @for (col of visibleRecordColumns(); track col.index) {
-                <th class="inventory-sortable-th">
-                  <button type="button" class="inventory-sort-btn" (click)="sortBy('records', col.index)">
-                    <span>{{ col.label }}</span>
-                    <i [class]="sortIcon('records', col.index)"></i>
-                  </button>
-                </th>
+              <th class="inventory-sortable-th">
+                <button type="button" class="inventory-sort-btn" (click)="sortBy('records', col.index)">
+                  <span>{{ col.label }}</span>
+                  <i [class]="sortIcon('records', col.index)"></i>
+                </button>
+              </th>
               }
             </tr>
           </thead>
           <tbody>
             @for (row of pagedRows('records', liveRows()); track $index) {
-              <tr>
-                <td class="text-center">
-                  <div class="inventory-row-actions">
-                    @if (isAdmin()) {
-                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" [disabled]="!canEditOrDeleteRow(row)" (click)="editRecordByRow(row)"><i class="pi pi-pencil"></i></button>
-                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete" [disabled]="!canEditOrDeleteRow(row)"><i class="pi pi-trash"></i></button>
-                    }
+            <tr>
+              <td class="text-center">
+                <div class="inventory-row-actions">
+                  <button type="button" class="erp-btn btn-white btn-icon btn-sm pr-expand-btn" title="Toggle Items"
+                    (click)="toggleExpandGrn(row)">
+                    <i class="pi" [class.pi-chevron-down]="isExpandedGrn(row)"
+                      [class.pi-chevron-right]="!isExpandedGrn(row)"></i>
+                  </button>
+                  <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit (drafts only)"
+                    [disabled]="!canEditOrDeleteRow(row)" (click)="editRecordByRow(row)"><i
+                      class="pi pi-pencil"></i></button>
+                  <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete (drafts only)"
+                    [disabled]="!canEditOrDeleteRow(row)" (click)="cancelRecordByRow(row)"><i
+                      class="pi pi-trash"></i></button>
+                </div>
+              </td>
+              @for (col of visibleRecordColumns(); track col.index) {
+              <td>{{ row[col.index] }}</td>
+              }
+            </tr>
+            @if (isExpandedGrn(row)) {
+            <tr class="pr-expand-tr">
+              <td [attr.colspan]="(visibleRecordColumns().length || 0) + 1">
+                <div class="pr-expand-content">
+                  <div class="pr-expand-hdr">
+                    <i class="pi pi-list"></i>
+                    <span>Items in {{ row[0] }}</span>
                   </div>
-                </td>
-                @for (col of visibleRecordColumns(); track col.index) {
-                  <td>{{ row[col.index] }}</td>
-                }
-              </tr>
+                  @let poItems = grnExpandedItems(row);
+                  @let poColumns = grnExpandedColumns(row);
+                  @if (poItems.length) {
+                  <table class="pr-expand-items-table">
+                    <thead>
+                      <tr>
+                        @for (column of poColumns; track column.key) {
+                        <th>{{ column.label }}</th>
+                        }
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (item of poItems; track $index; let i = $index) {
+                      <tr>
+                        @for (column of poColumns; track column.key) {
+                        <td>
+                          @if (column.key === 'product') {
+                          <strong>{{ grnExpandedCell(item, column, i) || '' }}</strong>
+                          @if (grnExpandedProductSubtitle(item); as subtitle) {
+                          <br><small class="inventory-grid-subtitle">{{ subtitle }}</small>
+                          }
+                          } @else {
+                          {{ grnExpandedCell(item, column, i) || '' }}
+                          }
+                        </td>
+                        }
+                      </tr>
+                      }
+                    </tbody>
+                    <tfoot>
+                      <tr class="grn-expand-total-row">
+                        <td [attr.colspan]="grnExpandedTotalColspan(row)" class="text-right"><strong>Total</strong></td>
+                        <td><strong>{{ grnExpandedTotal(row) }}</strong></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                  } @else {
+                  <span class="inventory-field-hint">No items found.</span>
+                  }
+                </div>
+              </td>
+            </tr>
+            }
+            } @empty {
+            <tr>
+              <td [attr.colspan]="(visibleRecordColumns().length || 0) + 1" class="text-center">No purchase orders yet.
+              </td>
+            </tr>
             }
           </tbody>
         </table>
