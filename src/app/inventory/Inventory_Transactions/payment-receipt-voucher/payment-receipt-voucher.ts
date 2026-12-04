@@ -1257,7 +1257,11 @@ export class PaymentReceiptVoucherComponent {
     }).filter(d => d.allocations.length || d.noteAllocations.length || d.modes.length);
 
     if (!drafts.length) { this.notifyError('Nothing to save — allocate an amount.'); return; }
-    const noMode = drafts.find(d => d.modes.length === 0 && d.reference > 0.005);
+    // Previous: const noMode = drafts.find(d => d.modes.length === 0 && d.reference > 0.005);
+    // Settlement: a paise leftover under 0.50 (e.g. invoice 76,309 vs debit note
+    // 76,308.52) is rounding — settle() already allows it, so don't ask for a mode.
+    const settling = this.settlementMode();
+    const noMode = drafts.find(d => d.modes.length === 0 && (settling ? d.reference >= 0.5 : d.reference > 0.005));
     if (noMode) {
       this.notifyError('Add at least one ' + (this.mode() === 'pay' ? 'payment' : 'receipt') + ' mode' + (multi ? ` for ${this.partyName(noMode.party)}.` : '.'));
       return;
