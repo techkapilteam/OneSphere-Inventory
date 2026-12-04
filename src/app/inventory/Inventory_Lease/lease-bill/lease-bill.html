@@ -1,0 +1,248 @@
+<div class="module-page inventory-page">
+  <div class="inventory-shell">
+    <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+    <section class="inventory-section">
+      <div class="inventory-transaction-header">
+        <div class="erp-form-group inventory-header-col-6">
+          <label class="erp-label">Customer</label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="customerOptions()" bindLabel="name" bindValue="id"
+            [searchable]="true" [clearable]="true" [ngModel]="customerId()" (ngModelChange)="setCustomer($event)"
+            placeholder="All customers"></ng-select>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Invoice Date <span class="text-danger">*</span></label>
+          <div class="inventory-date-wrap">
+            <p-datepicker [ngModel]="invoiceDate()" (ngModelChange)="invoiceDate.set($event)" [ngModelOptions]="{ standalone: true }"
+              [maxDate]="today" dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false"
+              appendTo="body" styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+            <i class="pi pi-calendar inventory-date-icon"></i>
+          </div>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Invoices</label>
+          <select class="erp-input" [ngModel]="mode()" (ngModelChange)="mode.set($event)">
+            <option value="per_contract">One per contract</option>
+            <option value="per_customer">One per customer (same state)</option>
+          </select>
+        </div>
+        <div class="erp-form-group" style="grid-column: 1 / -1">
+          <label class="erp-label">Note on the invoice</label>
+          <input class="erp-input" type="text" [ngModel]="remarks()" (ngModelChange)="remarks.set($event)" placeholder="Optional, e.g. Thank you for your business" />
+        </div>
+      </div>
+
+      <div class="inventory-line-items grn-grid-compact">
+        <div class="inventory-line-title">
+          <div>
+            <strong>Contracts to bill</strong>
+            <span>Each contract's next period. Change "Bill up to" to bill part of a cycle; expand a row to see the lines.</span>
+          </div>
+          <div class="inventory-line-title-actions">
+            <button type="button" class="erp-btn btn-white btn-sm" (click)="selectAllReady()"><i class="pi pi-check-square"></i> Select all ready</button>
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Refresh" (click)="loadDue()"><i class="pi pi-refresh"></i></button>
+          </div>
+        </div>
+        <div class="tbl-wrap">
+          <table class="erp-table compact">
+            <thead>
+              <tr>
+                <th class="text-center" style="width:44px"></th>
+                <th class="text-center" style="width:44px"></th>
+                <th>Contract</th>
+                <th>Customer</th>
+                <th>Cycle</th>
+                <th>Last billed</th>
+                <th>From</th>
+                <th style="min-width:160px">Bill up to</th>
+                <th class="text-end">Amount (before GST)</th>
+                <th>State</th>
+              </tr>
+            </thead>
+            <tbody>
+              @if (loading()) {
+                <tr><td colspan="10" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...</td></tr>
+              } @else {
+                @for (d of visibleDue(); track d.contractId) {
+                  @let r = row(d);
+                  <tr [class.lb-selected]="r.selected">
+                    <td class="text-center">
+                      <input type="checkbox" [checked]="r.selected" [disabled]="!canSelect(d)" (change)="toggleSelect(d, $any($event.target).checked)" />
+                    </td>
+                    <td class="text-center">
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Show lines" (click)="toggleOpen(d)">
+                        <i class="pi" [class.pi-chevron-down]="r.open" [class.pi-chevron-right]="!r.open"></i>
+                      </button>
+                    </td>
+                    <td><strong>{{ d.contractNo }}</strong><br><small class="inventory-field-hint">{{ d.leaseItems || '-' }}</small></td>
+                    <td>{{ d.customerName }}</td>
+                    <td>{{ d.billingCycle }} / {{ d.billingMode }}</td>
+                    <td>{{ d.lastBilledTo ? date(d.lastBilledTo) : '-' }}</td>
+                    <td>{{ date(d.periodFrom) }}</td>
+                    <td>
+                      @if (d.state !== 'ended') {
+                        <div class="inventory-date-wrap">
+                          <p-datepicker [ngModel]="r.billTo" (ngModelChange)="setBillTo(d, $event)" [ngModelOptions]="{ standalone: true }"
+                            [minDate]="minBillTo(d)" [maxDate]="maxBillTo(d)" dateFormat="dd-M-yy" placeholder="Not yet"
+                            [readonlyInput]="true" [showIcon]="false" appendTo="body" styleClass="w-100"
+                            inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                          <i class="pi pi-calendar inventory-date-icon"></i>
+                        </div>
+                      } @else { - }
+                    </td>
+                    <td class="text-end">
+                      @if (r.loading) { <i class="pi pi-spin pi-spinner"></i> }
+                      @else { <strong>{{ amount(d) | number:'1.2-2' }}</strong> }
+                    </td>
+                    <td>
+                      <span class="erp-badge" [ngClass]="stateClass(d.state)">{{ stateLabels[d.state] }}</span>
+                      @if (d.message) { <small class="inventory-field-hint">{{ d.message }}</small> }
+                    </td>
+                  </tr>
+                  @if (r.open) {
+                    <tr class="pr-expand-tr">
+                      <td colspan="10">
+                        <div class="pr-expand-content">
+                          @if (r.loading) {
+                            <span class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i> Calculating...</span>
+                          } @else if (r.previewError) {
+                            <div class="inventory-save-error"><span>{{ r.previewError }}</span></div>
+                          } @else if (r.preview; as p) {
+                            <div class="pr-expand-hdr">
+                              <i class="pi pi-calculator"></i>
+                              <span>{{ p.contractNo }}: {{ date(p.periodFrom) }} to {{ date(p.periodTo) }} · place of supply {{ p.placeOfSupply || '-' }} · GSTIN {{ p.customerGstin || 'unregistered' }}</span>
+                            </div>
+                            @for (w of p.warnings; track $index) {
+                              <div class="inventory-duplicate-advice"><strong>Check</strong><span>{{ w }}</span></div>
+                            }
+                            <table class="pr-expand-items-table">
+                              <thead><tr><th>Charge item</th><th>Description</th><th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th></tr></thead>
+                              <tbody>
+                                @for (l of p.lines; track l.lineNo) {
+                                  <tr [class.lb-info]="l.infoOnly">
+                                    <td>{{ l.productName }}</td>
+                                    <td>{{ l.description }}</td>
+                                    <td class="text-end">{{ l.qty }}</td>
+                                    <td class="text-end">{{ l.rate }}</td>
+                                    <td class="text-end">{{ l.amount | number:'1.2-2' }}</td>
+                                  </tr>
+                                } @empty {
+                                  <tr><td colspan="5" class="text-center">Nothing to bill for this period.</td></tr>
+                                }
+                              </tbody>
+                              <tfoot>
+                                <tr><td colspan="4" class="text-end"><strong>Total before GST</strong></td><td class="text-end"><strong>{{ p.total | number:'1.2-2' }}</strong></td></tr>
+                              </tfoot>
+                            </table>
+                          } @else {
+                            <span class="inventory-field-hint">Pick "Bill up to" to calculate.</span>
+                          }
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                } @empty {
+                  <tr><td colspan="10" class="text-center">No running contracts.</td></tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      @if (results().length) {
+        <div class="lb-results">
+          @for (x of results(); track $index) {
+            @if (x.ok) {
+              <div class="inventory-save-msg"><span>
+                <i class="pi pi-check-circle"></i> {{ (x.contractNos || []).join(', ') }} · {{ x.customerName }}:
+                {{ x.invoiceNumber ? 'draft invoice ' + x.invoiceNumber + ' (₹' + (x.total | number:'1.2-2') + ' before GST)' : (x.message || 'billed') }}
+              </span></div>
+            } @else {
+              <div class="inventory-save-error"><span><i class="pi pi-times-circle"></i> {{ x.error }}</span></div>
+            }
+          }
+        </div>
+      }
+
+      <div class="inventory-form-actions">
+        <span class="inventory-field-hint">{{ selected().length }} selected · ₹{{ selectedTotal() | number:'1.2-2' }} before GST</span>
+        <button type="button" class="erp-btn btn-primary" [disabled]="generating() || !selected().length" (click)="generate()">
+          <i [class]="generating() ? 'pi pi-spin pi-spinner' : 'pi pi-file-export'"></i>
+          {{ generating() ? 'Creating...' : 'Create Draft Invoices' }}
+        </button>
+      </div>
+    </section>
+
+    <!-- history -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>Billing History</h3>
+          <p>🚫 cancels a bill's draft invoice and releases the bill (its period and readings can be billed again). A posted invoice needs a credit note first.</p>
+        </div>
+        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Refresh" (click)="loadBills()"><i class="pi pi-refresh"></i></button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="erp-table compact">
+          <thead>
+            <tr>
+              <th class="text-center" style="width:100px">Actions</th>
+              <th>Contract</th><th>Customer</th><th>Period</th><th class="text-end">Amount</th><th>Invoice</th><th>Bill</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (b of bills(); track b.id) {
+              <tr [class.lb-released]="b.status === 'released'">
+                <td class="text-center">
+                  <div class="inventory-row-actions">
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Lines" (click)="toggleBill(b)">
+                      <i class="pi" [class.pi-chevron-down]="openBills()[b.id]" [class.pi-chevron-right]="!openBills()[b.id]"></i>
+                    </button>
+                    @if (canCancelInvoice(b)) {
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Cancel draft invoice (releases the bill)" (click)="cancelInvoice(b)">
+                        <i class="pi pi-ban"></i>
+                      </button>
+                    } @else {
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Release" [disabled]="!canRelease(b)" (click)="release(b)">
+                        <i class="pi pi-undo"></i>
+                      </button>
+                    }
+                  </div>
+                </td>
+                <td><strong>{{ b.contractNo }}</strong></td>
+                <td>{{ b.customerName }}</td>
+                <td>{{ date(b.periodFrom) }} → {{ date(b.periodTo) }}</td>
+                <td class="text-end">{{ b.totalAmount | number:'1.2-2' }}</td>
+                <td>
+                  {{ b.invoiceNumber || '-' }}
+                  @if (b.invoiceStatus) { <span class="erp-badge" [ngClass]="invoiceStatusClass(b.invoiceStatus)">{{ b.invoiceStatus }}</span> }
+                </td>
+                <td><span class="erp-badge" [ngClass]="stateClass(b.status)">{{ b.status }}</span></td>
+              </tr>
+              @if (openBills()[b.id]) {
+                <tr class="pr-expand-tr">
+                  <td colspan="7">
+                    <div class="pr-expand-content">
+                      <table class="pr-expand-items-table">
+                        <thead><tr><th>Charge item</th><th>Description</th><th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th></tr></thead>
+                        <tbody>
+                          @for (l of b.lines; track l.lineNo) {
+                            <tr><td>{{ l.productName }}</td><td>{{ l.description }}</td><td class="text-end">{{ l.qty }}</td>
+                              <td class="text-end">{{ l.rate }}</td><td class="text-end">{{ l.amount | number:'1.2-2' }}</td></tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </td>
+                </tr>
+              }
+            } @empty {
+              <tr><td colspan="7" class="text-center">No lease bills yet.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
