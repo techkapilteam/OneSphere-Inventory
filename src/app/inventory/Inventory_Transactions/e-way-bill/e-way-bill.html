@@ -8,7 +8,7 @@
           <h3><i class="pi pi-truck"></i> E-Way Bill</h3>
           <p>Generate e-way bills for Sales Invoices above ₹50,000, or view the ones already generated.</p>
         </div>
-        <span class="ewb-mock-tag" title="Front-end only: data is sample data held in memory until the API is ready">Sample data</span>
+        <!-- <span class="ewb-mock-tag" title="Front-end only: data is sample data held in memory until the API is ready">Sample data</span> -->
       </div>
 
       <div class="inventory-form-grid inventory-config-grid ewb-filter-grid">
@@ -126,8 +126,11 @@
                     </td>
                   } @else {
                     <td class="text-center ewb-actions">
-                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="View e-way bill" (click)="openView(row)">
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="View e-way bill (Part-A slip)" (click)="openView(row)">
                         <i class="pi pi-eye"></i>
+                      </button>
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="View e-way bill with details (goods)" (click)="openView(row, 'detailed')">
+                        <i class="pi pi-file"></i>
                       </button>
                       @if (canCancel(row)) {
                         <button type="button" class="erp-btn btn-white btn-icon btn-sm ewb-cancel-btn" title="Cancel e-way bill (within 24 hours)" (click)="openCancel(row)">
@@ -274,6 +277,8 @@
               <label class="erp-label">Transporter Name</label>
               <input class="erp-input" type="text" maxlength="100" [(ngModel)]="transport.transporter_name" />
             </div>
+            <!-- Transport Doc No / Date hidden for now (not sent when empty). Uncomment to show them again,
+                 and also the matching check in validateGenerate() in e-way-bill.ts.
             <div class="erp-form-group">
               <label class="erp-label">Transport Doc No @if (!isRoad()) { <span class="text-danger">*</span> }</label>
               <input class="erp-input" type="text" maxlength="15"
@@ -292,6 +297,7 @@
                 <i class="pi pi-calendar inventory-date-icon"></i>
               </div>
             </div>
+            -->
           </div>
           @if (isRoad()) {
             <p class="ewb-hint">Vehicle No can be left empty when a Transporter ID is given; the transporter then adds the vehicle (Part-B) later.</p>
@@ -314,7 +320,7 @@
                   <tr>
                     <td><strong>{{ row.invoice_no }}</strong></td>
                     <td>{{ row.customer_name }}</td>
-                    <td>{{ row.to_place }} - {{ row.to_pincode }}</td>
+                    <td class="ewb-ship-to">{{ shipToAddress(row) }}</td>
                     <td class="text-end">{{ formatAmount(row.total_amount) }}</td>
                     <td>
                       <input class="erp-input text-end ewb-distance" type="number" min="1" max="4000" step="1"
@@ -342,61 +348,10 @@
     </div>
   }
 
-  <!-- View (Old) -->
+  <!-- View = Part-A slip, View with Details = full e-Way Bill with goods (both printable) -->
   @if (viewRow(); as row) {
-    <div class="inventory-modal-backdrop" (click)="closeView()">
-      <div class="inventory-card inventory-modal inventory-modal--wide" (click)="$event.stopPropagation()">
-        <div class="inventory-modal-header">
-          <div>
-            <h3>E-Way Bill {{ formatEwbNo(row.ewb_no) }}</h3>
-            <p>{{ row.invoice_no }} · <span [class]="statusClass(row)">{{ statusLabel(row) }}</span></p>
-          </div>
-          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close" (click)="closeView()"><i class="pi pi-times"></i></button>
-        </div>
-
-        <div class="inventory-modal-body">
-          <h4 class="ewb-modal-subtitle">Part A — Document</h4>
-          <div class="ewb-view-grid">
-            <div><span>EWB No</span><strong class="ewb-mono">{{ formatEwbNo(row.ewb_no) }}</strong></div>
-            <div><span>Generated On</span><strong>{{ formatDateTime(row.ewb_date) }}</strong></div>
-            <div><span>Valid Upto</span><strong [class.text-danger]="isExpired(row)">{{ formatDateTime(row.valid_upto) }}</strong></div>
-            <div><span>Invoice No / Date</span><strong>{{ row.invoice_no }} · {{ formatDate(row.invoice_date) }}</strong></div>
-            <div><span>Client</span><strong>{{ row.customer_name }}</strong></div>
-            <div><span>Client GSTIN</span><strong>{{ row.customer_gstin || 'URP (unregistered)' }}</strong></div>
-            <div><span>Ship To</span><strong>{{ row.to_place }}, {{ row.to_state }} - {{ row.to_pincode }}</strong></div>
-            <div><span>Invoice Value</span><strong>{{ formatAmount(row.total_amount) }}</strong></div>
-            <div><span>Distance</span><strong>{{ row.distance_km }} km</strong></div>
-            <div><span>Supply Type</span><strong>Outward · Supply</strong></div>
-            @if (row.irn) {
-              <div class="ewb-view-full"><span>IRN</span><strong class="ewb-mono ewb-break">{{ row.irn }}</strong></div>
-            }
-          </div>
-
-          <h4 class="ewb-modal-subtitle">Part B — Transport</h4>
-          <div class="ewb-view-grid">
-            <div><span>Mode</span><strong>{{ row.transport_mode || '-' }}</strong></div>
-            <div><span>Vehicle Type</span><strong>{{ row.vehicle_type === 'ODC' ? 'Over Dimensional Cargo' : (row.vehicle_type || '-') }}</strong></div>
-            <div><span>Vehicle No</span><strong>{{ row.vehicle_no || '-' }}</strong></div>
-            <div><span>Transporter</span><strong>{{ row.transporter_name || '-' }}</strong></div>
-            <div><span>Transporter ID</span><strong>{{ row.transporter_id || '-' }}</strong></div>
-            <div><span>Transport Doc No / Date</span><strong>{{ row.transport_doc_no || '-' }} · {{ formatDate(row.transport_doc_date) }}</strong></div>
-          </div>
-
-          @if (row.status === 'cancelled') {
-            <div class="ewb-cancel-note">
-              <i class="pi pi-ban"></i> Cancelled on {{ formatDateTime(row.cancelled_on) }} — {{ row.cancel_reason }}
-            </div>
-          }
-        </div>
-
-        <div class="inventory-modal-footer">
-          @if (canCancel(row)) {
-            <button type="button" class="erp-btn btn-white ewb-cancel-btn" (click)="openCancel(row)"><i class="pi pi-ban"></i> Cancel E-Way Bill</button>
-          }
-          <button type="button" class="erp-btn btn-primary" (click)="closeView()">Close</button>
-        </div>
-      </div>
-    </div>
+    <app-inventory-e-way-bill-print [invoiceId]="row.invoice_id" [invoiceNo]="row.invoice_no"
+      [mode]="viewMode()" (closed)="closeView()" />
   }
 
   <!-- Cancel (within 24 hours) -->
