@@ -473,6 +473,14 @@ export const inventoryRoutes: Routes = [
           .then(m => m.ProfitLossReportComponent)
       },
       {
+        // Movement of Assets & Liabilities: month-on-month change of every
+        // balance-sheet head (P&L AL balances + Stock Summary value) - bespoke
+        // layout, so its own static route; must stay ABOVE the ':reportKey' catch-all.
+        path: 'movement-assets-liabilities',
+        loadComponent: () => import('./Inventory_Reports/movement-assets-liabilities/movement-assets-liabilities-report')
+          .then(m => m.MovementAssetsLiabilitiesReportComponent)
+      },
+      {
         // Ageing Analysis (312_ageing_analysis_report.sql): FIFO ageing of the
         // party ledgers under an account group - bespoke layout, so its own
         // static route; must stay ABOVE the ':reportKey' catch-all.
