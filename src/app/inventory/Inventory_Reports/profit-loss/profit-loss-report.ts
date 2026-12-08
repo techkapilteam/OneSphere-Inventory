@@ -175,12 +175,16 @@ export class ProfitLossReportComponent {
     if (row.kind === 'blank' || row.kind === 'group' || row.kind === 'subgroup') return '';
     const value = row.amounts[key];
     if (value === null || value === undefined) return '';
+    // Negatives in brackets, (1,053), like the old print and the Movement of
+    // Assets & Liabilities report. Previous: minus sign, -1,053.
     if (row.kind === 'percent') {
-      return `${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+      const pct = `${Math.abs(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+      return value < 0 && Math.abs(value) >= 0.005 ? `(${pct})` : pct;
     }
     const rounded = Math.round(value);
     if (rounded === 0) return '-';
-    return rounded.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+    const text = Math.abs(rounded).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+    return rounded < 0 ? `(${text})` : text;
   }
 
   formatUnmapped(value: number): string {

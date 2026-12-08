@@ -125,6 +125,27 @@ export interface ProfitLossReport {
   message: string;
 }
 
+// Backs GET /api/reports/movement-assets-liabilities: change during each month
+// of every balance-sheet head (P&L 311 AL balances month end vs previous month
+// end) + INCREASE/(DECREASE) IN CLOSING STOCK (Stock Summary value).
+// Liabilities credit-positive, assets debit-positive; Net Profit = Assets - Liabilities.
+export interface MovementALLine {
+  section: 'LIAB' | 'ASSET';
+  head: string;
+  amounts: Record<string, number>;
+}
+
+export interface MovementALReport {
+  columns: ProfitLossColumn[];
+  lines: MovementALLine[];
+  totals: {
+    liabilities: Record<string, number>;
+    assets: Record<string, number>;
+    netProfit: Record<string, number>;
+  };
+  unmapped: string[];
+}
+
 // Backs GET /api/reports/ageing-analysis (inventory.sp_get_ageing_analysis_report,
 // 312_ageing_analysis_report.sql): the open bills (FIFO) of every party ledger
 // under SUNDRY DEBITORS (customer) / SUNDRY CREDITORS (vendor) as on a date,
@@ -347,6 +368,28 @@ export class InventoryReportsService {
         lines: Array.isArray(response?.data) ? response.data : [],
         unmapped: response?.summary?.unmapped ?? [],
         message: String(response?.message ?? '')
+      })),
+      catchError(error => throwError(() => error))
+    );
+  }
+
+  /** One column per month fromDate..toDate (newest first, clipped to the dates). */
+  getMovementAssetsLiabilities(fromDate: Date, toDate: Date, branchId?: number | null): Observable<MovementALReport> {
+    let params = new HttpParams()
+      .set('fromDate', this.toDateParam(fromDate))
+      .set('toDate', this.toDateParam(toDate));
+    if (branchId) params = params.set('branchId', String(branchId));
+
+    return this.commonService.getAPI('/reports/movement-assets-liabilities', params, 'YES').pipe(
+      map((response: any) => ({
+        columns: response?.summary?.columns ?? [],
+        lines: Array.isArray(response?.data) ? response.data : [],
+        totals: {
+          liabilities: response?.summary?.totals?.liabilities ?? {},
+          assets: response?.summary?.totals?.assets ?? {},
+          netProfit: response?.summary?.totals?.netProfit ?? {}
+        },
+        unmapped: Array.isArray(response?.summary?.unmapped) ? response.summary.unmapped : []
       })),
       catchError(error => throwError(() => error))
     );

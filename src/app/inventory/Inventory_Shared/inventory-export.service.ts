@@ -655,6 +655,15 @@ export class InventoryExportService {
    *  (text, "-", blank, codes) stays as given. */
   private excelCell(raw: string): { value: number | string; numFmt?: string } {
     const text = String(raw ?? '').trim();
+    // A negative in brackets, "(1,053)" / "(12.50%)", is a negative number
+    // that Excel also shows in brackets. (Before: it stayed text.)
+    const bracketed = text.match(/^\((.+)\)$/);
+    if (bracketed && NUMERIC_CELL.test(bracketed[1].trim()) && !bracketed[1].trim().startsWith('-')) {
+      const inner = this.excelCell(bracketed[1]);
+      if (typeof inner.value === 'number' && inner.numFmt) {
+        return { value: -inner.value, numFmt: `${inner.numFmt};(${inner.numFmt})` };
+      }
+    }
     if (!text || !NUMERIC_CELL.test(text)) return { value: raw ?? '' };
     const value = this.excelNumber(text);
     if (typeof value !== 'number') return { value: raw };
@@ -1824,7 +1833,9 @@ export class InventoryExportService {
       .filter(({ header, index }) => {
         if (header.trim() === '#' || CODE_HEADER.test(header)) return false;
         const values = rows.map(row => String(row[index] ?? '').trim()).filter(v => v && v !== '-');
-        return values.length > 0 && values.every(v => NUMERIC_CELL.test(v));
+        // A negative in brackets, "(1,053)", counts as a number too.
+        const isNumber = (v: string) => NUMERIC_CELL.test(v) || /^\(\s*[^()\-]+\)$/.test(v) && NUMERIC_CELL.test(v.slice(1, -1).trim());
+        return values.length > 0 && values.every(isNumber);
       })
       .map(({ index }) => index);
   }
