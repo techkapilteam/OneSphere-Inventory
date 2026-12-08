@@ -18,99 +18,74 @@
   }
 }
 
-.pl-heading {
-  text-align: center;
-  margin: 4px 0 10px;
-
-  .pl-heading-company {
-    font-weight: 700;
-    font-size: 14px;
-  }
-
-  .pl-heading-title {
-    font-weight: 700;
-    font-size: 13px;
-    margin-top: 2px;
-  }
-
-  .pl-heading-meta {
-    display: flex;
-    justify-content: space-between;
-    font-size: 12px;
-    color: #555;
-    margin-top: 4px;
-  }
-}
-
 .pl-unmapped {
   margin-bottom: 8px;
   display: block;
 }
 
-.pl-wrap {
-  overflow-x: auto;
-}
-
+// Grid look = the other Inventory reports (inventory-report-page): light header,
+// slate text, normal row spacing, light blue group rows, Grand-Total style totals.
+// Shared styles: styles.scss (.inventory-page .erp-table.compact, .inventory-report-group-row,
+// .inventory-report-table--generic tfoot). The PDF / Print keep the old Crystal layout.
+// Previous (Crystal-print look on screen): dark blue #0b4093 header with white text,
+// nowrap 3px 8px cells, black ruled subtotal / total lines, blue split line between sides,
+// company / title / period heading above the grid.
 .pl-table {
-  width: 100%;
-  border-collapse: collapse;
-
-  th,
-  td {
-    white-space: nowrap;
-    padding: 3px 8px;
-  }
-
-  thead th {
-    background: #0b4093;
-    color: #fff;
-    font-weight: 600;
-  }
-
-  .pl-head-label,
-  .pl-label {
+  // Label columns: wider than the shared first-column width (88px).
+  th.pl-head-label,
+  td.pl-label {
     text-align: left;
     min-width: 200px;
+    width: auto;
   }
 
-  .pl-num {
+  // Amounts stay on one line.
+  th.pl-num,
+  td.pl-num {
     text-align: right;
     min-width: 96px;
+    white-space: nowrap;
   }
 
+  // Between the two sides (Expenses | Income, Liabilities | Assets): same light line as the grid.
   .pl-side-split {
-    border-left: 2px solid #0b4093;
+    border-left: 1px solid #dbe8f9;
   }
 
+  // Group heading = the shared group row (e.g. "Dell Desktop").
   td.pl-group {
-    font-weight: 700;
-    padding-top: 8px;
+    background: #eef6ff;
+    color: var(--clr-p1, #0c4a6e);
+    font-weight: 600;
   }
 
   td.pl-subgroup {
+    color: #64748b;
     font-weight: 600;
-    font-style: italic;
-    color: #0b4093;
-    padding-left: 14px;
+    padding-left: 16px;
   }
 
   td.pl-subtotal {
-    font-weight: 700;
-    border-top: 1px solid #333;
+    color: #0f172a;
+    font-weight: 600;
+    border-top: 1px solid #dbe8f9;
   }
 
   td.pl-percent {
-    font-style: italic;
-    color: #555;
+    color: #64748b;
   }
 
   td.pl-bold {
-    font-weight: 700;
+    color: #0f172a;
+    font-weight: 600;
   }
 
+  // TOTAL rows = the shared Grand Total row.
   td.pl-total {
+    background: #f8fafc;
+    color: #0f172a;
     font-weight: 700;
-    border-top: 1px solid #333;
-    border-bottom: 2px solid #333;
+    border-top: 1px solid #dbe8f9;
+    vertical-align: middle;
   }
 }

@@ -5,6 +5,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
 import { CommonService } from '../../../core/services/Common/common.service';
+import { jsPDF } from 'jspdf';
+import autoTable, { CellInput } from 'jspdf-autotable';
 
 import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
 import {
@@ -135,6 +137,7 @@ export class ProfitLossReportComponent {
 
   // generate(): void {
   generate(): void {
+    debugger;
     const to = this.isAsOn ? this.fromDate() : this.toDate();
     const from = this.isAsOn ? this.financialYearStart(to) : this.fromDate();
     if (from > to) {
@@ -208,14 +211,130 @@ export class ProfitLossReportComponent {
 
   // ------------------------------------------------------------------- export
 
+  // PDF / Print use the Crystal-style layout (buildPdf below), not the generic
+  // inventory letterhead. Previous:
+  //   exportPdf():   const doc = this.exportDocument(); if (doc) this.exportService.pdf(doc, 'Pdf');
+  //   printReport(): const doc = this.exportDocument(); if (doc) this.exportService.pdf(doc, 'Print');
   exportPdf(): void {
-    const doc = this.exportDocument();
-    if (doc) this.exportService.pdf(doc, 'Pdf');
+    const doc = this.buildPdf();
+    if (!doc) return;
+    const title = this.isBalanceSheet() ? 'BALANCE SHEET' : 'PROFIT AND LOSS ACCOUNT';
+    doc.save(`${title} ${formatDate(new Date(), 'dd-MM-yyyy', 'en-US')}.pdf`);
   }
 
   printReport(): void {
-    const doc = this.exportDocument();
-    if (doc) this.exportService.pdf(doc, 'Print');
+    const doc = this.buildPdf();
+    if (doc) this.exportService.printPdf(doc);
+  }
+
+  // Same layout as the old Crystal print: company + title centred, month and
+  // branch at the right, two-sided grid (Expenses | Income), group headings,
+  // ruled subtotals / % rows, "Printed on" + "Page x of y" footer on every page.
+  private buildPdf(): jsPDF | null {
+    if (!this.report() || !this.hasData()) return null;
+    const cols = this.columns();
+    const n = cols.length;
+    const margin = 15;   // same as the shared letterhead's margin
+    const minLabelW = 48;
+    // Amount columns at least 22mm (same as the Movement PDF) so 9.5pt amounts
+    // like (1,23,45,678) stay on one line. Previous minimum: 19.
+    const neededW = 2 * (minLabelW + n * 22) + 2 * margin;
+    const pageW = Math.max(297, neededW);          // A4 landscape, wider when many months
+    const pageH = (pageW * 210) / 297;
+    const sideW = (pageW - 2 * margin) / 2;
+    const numW = Math.max(22, Math.min(27, (sideW - minLabelW) / n));
+    const labelW = sideW - n * numW;
+    const line = 0.25;
+    const black: [number, number, number] = [40, 40, 40];
+
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [pageW, pageH] });
+
+    // ---- heading (first page): the same company letterhead as the other
+    // Inventory reports - logo, company name, address, CIN | GST NO, PAN,
+    // title, period and Branch.
+    // Previous: company name + title centred, month / branch at the right (no logo or address).
+    let y = this.exportService.drawLetterhead(doc, this.reportTitle(), this.periodText());
+
+    const columnStyles: Record<number, { cellWidth: number }> = {};
+    for (let i = 0; i < 2 * (n + 1); i++) columnStyles[i] = { cellWidth: i % (n + 1) === 0 ? labelW : numW };
+
+    const headSide = (title: string, split: boolean): CellInput[] => [
+      { content: title, styles: { halign: 'center', lineWidth: { top: line, bottom: line, left: split ? line : 0 } } },
+      ...cols.map(c => ({ content: c.label, styles: { halign: 'center' as const } }))
+    ];
+
+    const bodySide = (row: SideRow, split: boolean): CellInput[] => {
+      const bold = ['group', 'subtotal', 'total', 'bold'].includes(row.kind);
+      const isTotal = row.kind === 'total';
+      const label: CellInput = {
+        content: row.label,
+        styles: {
+          fontStyle: bold ? 'bold' : 'normal',
+          // Same type as the Movement of Assets & Liabilities PDF (user 2026-12-08).
+          // Previous: fontSize: row.kind === 'group' ? 8.5 : 7.5,
+          // Previous: cellPadding: row.kind === 'group' ? { top: 2.2, bottom: 0.6, left: 1.5, right: 1.5 } : undefined,
+          fontSize: row.kind === 'group' ? 10 : 9.5,
+          cellPadding: row.kind === 'group' ? { top: 3, bottom: 1.2, left: 1.5, right: 1.5 } : undefined,
+          lineWidth: { left: split ? line : 0, top: isTotal ? line : 0, bottom: isTotal ? line : 0 }
+        }
+      };
+      const amounts: CellInput[] = cols.map(c => ({
+        content: this.formatAmount(row, c.key),
+        styles: {
+          halign: 'right',
+          fontStyle: bold ? 'bold' : 'normal',
+          lineWidth: {
+            top: isTotal || row.kind === 'subtotal' ? line : 0,
+            bottom: isTotal || row.kind === 'subtotal' || row.kind === 'percent' ? line : 0
+          }
+        }
+      }));
+      return [label, ...amounts];
+    };
+
+    this.blocks().forEach(block => {
+      autoTable(doc, {
+        head: [[...headSide(block.leftTitle, false), ...headSide(block.rightTitle, true)]],
+        body: block.rows.map(row => [...bodySide(row.left, false), ...bodySide(row.right, true)]),
+        startY: y,
+        theme: 'plain',
+        showHead: 'everyPage',
+        rowPageBreak: 'avoid',
+        tableWidth: pageW - 2 * margin,
+        margin: { left: margin, right: margin, top: 10, bottom: 14 },
+        // Same type as the Movement of Assets & Liabilities PDF: 9.5pt black body,
+        // 10pt bold header, roomier rows. Previous: fontSize: 7.5, textColor: 20,
+        // cellPadding { top: 1, bottom: 1 }; header fontSize: 8.
+        styles: {
+          font: 'helvetica',
+          fontSize: 9.5,
+          textColor: 0,
+          lineColor: black,
+          cellPadding: { top: 1.8, bottom: 1.8, left: 1.5, right: 1.5 },
+          valign: 'middle'
+        },
+        headStyles: { fontStyle: 'bold', fontSize: 10, textColor: 0, cellPadding: { top: 2.2, bottom: 2.2, left: 1.5, right: 1.5 }, lineWidth: { top: line, bottom: line } },
+        columnStyles
+      });
+      y = (doc as any).lastAutoTable.finalY;
+    });
+
+    // ---- footer (every page)
+    const pages = doc.getNumberOfPages();
+    const printedOn = formatDate(new Date(), 'dd-MMM-yyyy HH:mm:ss', 'en-US');
+    for (let page = 1; page <= pages; page++) {
+      doc.setPage(page);
+      doc.setDrawColor(...black);
+      doc.setLineWidth(line);
+      doc.line(margin, pageH - 9, pageW - margin, pageH - 9);
+      doc.setFont('helvetica', 'normal');
+      // Same as the Movement PDF footer. Previous: doc.setFontSize(7.5);
+      doc.setFontSize(9);
+      doc.setTextColor(0);
+      doc.text(`Printed on : ${printedOn}`, margin, pageH - 5);
+      doc.text(`Page ${page} of ${pages}`, pageW - margin, pageH - 5, { align: 'right' });
+    }
+    return doc;
   }
 
   exportExcel(): void {
@@ -223,70 +342,75 @@ export class ProfitLossReportComponent {
     if (doc) this.exportService.excel(doc);
   }
 
-  private formatFileDate(date: Date): string {
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    return `${date.getFullYear()}-${month}-${day}`;
-  }
+  // ------------------------------------------- Crystal Report (no longer used)
+  // The report is now shown as HTML (generate() -> blocks()), and PDF / Print /
+  // Excel are built from that HTML grid (exportPdf / printReport / exportExcel).
+  // The old Crystal Report API call is kept below for reference.
 
-  exportReport(exporttype: string): void {
-    const fromdate = this.formatFileDate(this.fromDate());
-    const todate = this.isAsOn
-      ? fromdate
-      : this.formatFileDate(this.toDate());
-    this.printReports(fromdate, todate, exporttype);
-  }
+  // private formatFileDate(date: Date): string {
+  //   const day = String(date.getDate()).padStart(2, '0');
+  //   const month = String(date.getMonth() + 1).padStart(2, '0');
+  //   return `${date.getFullYear()}-${month}-${day}`;
+  // }
 
-  printReports(fromdate: string, todate: string, exporttype: string) {
-    debugger;
-    const companyname = this.commonService._getCompanyDetails()?.companyName ?? '';
-    // Use the currently selected branch, not the first branch in the login list.
-    const authBranches: any[] = JSON.parse(sessionStorage.getItem('authBranches') || '[]');
-    const currentBranchCode = this.commonService.getBranchCode();
-    const branchname =
-      authBranches.find(b => b?.branchCode === currentBranchCode)?.branchName
-      ?? this.commonService._getCompanyDetails()?.branchName
-      ?? authBranches[0]?.branchName
-      ?? '';
-    const grouptype = this.isAsOn ? 'ASON' : 'BETWEEN';
-    const reporttype = this.reportType();
-    console.log('Profit & Loss export params:', { fromdate, todate, grouptype, reporttype, exporttype, companyname, branchname });
+  // exportReport(exporttype: string): void {
+  //   const fromdate = this.formatFileDate(this.fromDate());
+  //   const todate = this.isAsOn
+  //     ? fromdate
+  //     : this.formatFileDate(this.toDate());
+  //   this.printReports(fromdate, todate, exporttype);
+  // }
 
-    this.reportsService.profitLossReport(fromdate, todate, companyname, grouptype, reporttype, exporttype, branchname).subscribe({
-      next: (res: any) => {
-        console.log('Response received:', res);
-
-        let urls: any = res;
-        try { urls = JSON.parse(res); } catch { }
-        if (typeof urls === 'string') {
-          urls = urls.trim();
-          if (!urls || (!urls.includes('/') && !urls.includes('.'))) {
-            alert(urls || 'No data found for the selected date.');
-            return;
-          }
-        }
-        const baseUrl = 'https://gstglobal.kapilit.com/';
-        // const baseUrl = 'https://192.168.14.150:44300/';
-
-        if (Array.isArray(urls)) {
-          urls.forEach(url => window.open(`${baseUrl}${url}`, '_blank'));
-        } else if (typeof urls === 'string') {
-          window.open(`${baseUrl}${urls}`, '_blank');
-        } else {
-          alert('The report URL returned is in an invalid format.');
-        }
-      },
-      error: (err: any) => {
-        console.error('Error downloading the report', err);
-        const status = err?.status;
-        if (status === 404 || status === 204 || status === 400) {
-          alert('No data found for the selected date.');
-        } else {
-          alert('An error occurred while generating the report. Please try again.');
-        }
-      }
-    });
-  }
+  // printReports(fromdate: string, todate: string, exporttype: string) {
+  //   debugger;
+  //   const companyname = this.commonService._getCompanyDetails()?.companyName ?? '';
+  //   // Use the currently selected branch, not the first branch in the login list.
+  //   const authBranches: any[] = JSON.parse(sessionStorage.getItem('authBranches') || '[]');
+  //   const currentBranchCode = this.commonService.getBranchCode();
+  //   const branchname =
+  //     authBranches.find(b => b?.branchCode === currentBranchCode)?.branchName
+  //     ?? this.commonService._getCompanyDetails()?.branchName
+  //     ?? authBranches[0]?.branchName
+  //     ?? '';
+  //   const grouptype = this.isAsOn ? 'ASON' : 'BETWEEN';
+  //   const reporttype = this.reportType();
+  //   console.log('Profit & Loss export params:', { fromdate, todate, grouptype, reporttype, exporttype, companyname, branchname });
+  //
+  //   this.reportsService.profitLossReport(fromdate, todate, companyname, grouptype, reporttype, exporttype, branchname).subscribe({
+  //     next: (res: any) => {
+  //       console.log('Response received:', res);
+  //
+  //       let urls: any = res;
+  //       try { urls = JSON.parse(res); } catch { }
+  //       if (typeof urls === 'string') {
+  //         urls = urls.trim();
+  //         if (!urls || (!urls.includes('/') && !urls.includes('.'))) {
+  //           alert(urls || 'No data found for the selected date.');
+  //           return;
+  //         }
+  //       }
+  //       const baseUrl = 'https://gstglobal.kapilit.com/';
+  //       // const baseUrl = 'https://192.168.14.150:44300/';
+  //
+  //       if (Array.isArray(urls)) {
+  //         urls.forEach(url => window.open(`${baseUrl}${url}`, '_blank'));
+  //       } else if (typeof urls === 'string') {
+  //         window.open(`${baseUrl}${urls}`, '_blank');
+  //       } else {
+  //         alert('The report URL returned is in an invalid format.');
+  //       }
+  //     },
+  //     error: (err: any) => {
+  //       console.error('Error downloading the report', err);
+  //       const status = err?.status;
+  //       if (status === 404 || status === 204 || status === 400) {
+  //         alert('No data found for the selected date.');
+  //       } else {
+  //         alert('An error occurred while generating the report. Please try again.');
+  //       }
+  //     }
+  //   });
+  // }
 
 
   private exportDocument(): InventoryExportDocument | null {
@@ -341,9 +465,10 @@ export class ProfitLossReportComponent {
     const tradingExpTotal = sum(tradingExp);
     const grossProfit = this.sumBy(keys, key => tradingIncTotal[key] - tradingExpTotal[key]);
 
+    // Labels / layout follow the old Crystal print. Previous label: 'GROSS PROFIT/(LOSS)'.
     const tradingLeft: SideRow[] = [
       ...tradingExp.map(line => asLine(line)),
-      { label: 'GROSS PROFIT/(LOSS)', kind: 'line', amounts: grossProfit }
+      { label: 'GROSS PROFIT', kind: 'line', amounts: grossProfit }
     ];
     const tradingRight: SideRow[] = tradingInc.map(line => asLine(line));
     const tradingRows = this.zip(tradingLeft, tradingRight);
@@ -357,7 +482,9 @@ export class ProfitLossReportComponent {
     });
 
     // Profit & Loss account
-    const plLeft: SideRow[] = [];
+    // First row is blank on the Expenses side: GROSS PROFIT stands alone on the
+    // Income side, as in the Crystal print. Previous: const plLeft: SideRow[] = [];
+    const plLeft: SideRow[] = [BLANK];
     const expenseGroups = this.groupLines(of('PL_EXP'));
     expenseGroups.forEach(group => {
       const total = sum(group.lines);
@@ -367,7 +494,7 @@ export class ProfitLossReportComponent {
     });
     const totalExpenses = sum(of('PL_EXP'));
 
-    const plRight: SideRow[] = [{ label: 'GROSS PROFIT/(LOSS)', kind: 'line', amounts: grossProfit }];
+    const plRight: SideRow[] = [{ label: 'GROSS PROFIT', kind: 'line', amounts: grossProfit }];
     const incomeGroups = this.groupLines(of('PL_INC'));
     incomeGroups.forEach(group => {
       this.pushGroupRows(plRight, group);
@@ -377,13 +504,16 @@ export class ProfitLossReportComponent {
     const rightTotal = this.sumBy(keys, key => grossProfit[key] + otherIncome[key]);
     const netProfit = this.sumBy(keys, key => rightTotal[key] - totalExpenses[key]);
 
-    plLeft.push({ label: 'TOTAL EXPENSES', kind: 'bold', amounts: totalExpenses });
+    // Previous: plLeft.push({ label: 'TOTAL EXPENSES', kind: 'bold', amounts: totalExpenses });
+    plLeft.push({ label: 'TOTAL EXPENSES PER MONTH', kind: 'line', amounts: totalExpenses });
     plLeft.push({ label: 'NET PROFIT/(LOSS)', kind: 'bold', amounts: netProfit });
     plLeft.push({ label: '%', kind: 'percent', amounts: pct(netProfit, sales) });
 
     const plRows = this.zip(plLeft, plRight);
+    // Expenses-side TOTAL shows the Net Profit, as in the Crystal print.
+    // Previous: left: { label: 'TOTAL', kind: 'total', amounts: rightTotal },
     plRows.push({
-      left: { label: 'TOTAL', kind: 'total', amounts: rightTotal },
+      left: { label: 'TOTAL', kind: 'total', amounts: netProfit },
       right: { label: 'TOTAL', kind: 'total', amounts: rightTotal }
     });
 

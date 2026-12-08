@@ -782,12 +782,11 @@ export class InventoryExportService {
     doc.setLineWidth(0.2);
   }
 
-  private buildPdfPages(document: InventoryExportDocument): jsPDF {
-    const s = this.pdfScale;
-    const orientation = document.orientation || (document.columns.length > 7 ? 'landscape' : 'portrait');
-    const doc = new jsPDF({ format: 'a4', orientation });
+  /** Company letterhead used by every Inventory PDF: logo, company name, registration
+   *  address, CIN | GST NO, PAN, the report title, period text and "Branch :", then a
+   *  full-width rule. First page only. Returns the y just below the rule. */
+  drawLetterhead(doc: jsPDF, title: string, periodText?: string, copyType?: string): number {
     const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
     const centerX = pageWidth / 2;
     const company = this.companyDetails();
 
@@ -869,17 +868,17 @@ export class InventoryExportService {
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
-    doc.text(document.title, centerX, y, { align: 'center' });
-    if (document.copyType) {
+    doc.text(title, centerX, y, { align: 'center' });
+    if (copyType) {
       doc.setFont('helvetica', 'bolditalic');
       doc.setFontSize(9);
-      doc.text(document.copyType, pageWidth - R_MARGIN, y, { align: 'right' });
+      doc.text(copyType, pageWidth - R_MARGIN, y, { align: 'right' });
     }
     y += 7;
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
-    if (document.periodText) doc.text(document.periodText, L_MARGIN, y);
+    if (periodText) doc.text(periodText, L_MARGIN, y);
     doc.setFont('helvetica', 'bold');
     doc.text(`Branch : ${company?.branchName || ''}`, pageWidth - R_MARGIN, y, { align: 'right' });
     doc.setFont('helvetica', 'normal');
@@ -888,6 +887,18 @@ export class InventoryExportService {
     // to the page border on framed documents (Sales Invoice).
     this.drawFullRule(doc, y);
     y += 3;
+    return y;
+  }
+
+  private buildPdfPages(document: InventoryExportDocument): jsPDF {
+    const s = this.pdfScale;
+    const orientation = document.orientation || (document.columns.length > 7 ? 'landscape' : 'portrait');
+    const doc = new jsPDF({ format: 'a4', orientation });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const centerX = pageWidth / 2;
+    // Letterhead moved to drawLetterhead() so other screens (Profit & Loss) print the same header.
+    let y = this.drawLetterhead(doc, document.title, document.periodText, document.copyType);
 
     const fields = this.filledFields(document);
     if (fields.length) {
@@ -1771,6 +1782,11 @@ export class InventoryExportService {
     doc.text('Authorised Signatory', x3 + w3 / 2, bottom - 2.5, { align: 'center' });
   }
 
+
+  /** Print a PDF a screen built itself (e.g. the Profit & Loss Crystal-style layout). */
+  printPdf(doc: jsPDF): void {
+    this.printDoc(doc);
+  }
 
   private printDoc(doc: jsPDF): void {
     // Earlier print frames are dropped only after a delay: an SI + DC posted

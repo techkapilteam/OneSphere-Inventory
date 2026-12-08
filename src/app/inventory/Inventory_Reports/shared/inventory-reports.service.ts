@@ -599,17 +599,19 @@ export class InventoryReportsService {
   }
 
 
-  profitLossReport(fromdate: string, todate: string, companyname: string, grouptype: string, reporttype: string, exporttype: string, branchname: string) {
-    debugger;
-    let params = new HttpParams()
-      .set('pFromdate', fromdate)
-      .set('pTodate', todate)
-      .set('pcompanyname', companyname)
-      .set('groupType', grouptype)
-      .set('reportType', reporttype)
-      .set('exporttype', exporttype)
-      .set('pbranchname', branchname);
-    let url = 'https://gstglobal.kapilit.com/api/CentralSuppliances/Central/GetGlobalProfitLossMonthWiseReport';
-    return this.http.get<string[]>(url, { params: params });
-  }
+  // Profit & Loss Crystal Report API - no longer used. The report now renders as
+  // HTML from getProfitLoss() above, and PDF / Print / Excel come from that HTML grid.
+  // profitLossReport(fromdate: string, todate: string, companyname: string, grouptype: string, reporttype: string, exporttype: string, branchname: string) {
+  //   debugger;
+  //   let params = new HttpParams()
+  //     .set('pFromdate', fromdate)
+  //     .set('pTodate', todate)
+  //     .set('pcompanyname', companyname)
+  //     .set('groupType', grouptype)
+  //     .set('reportType', reporttype)
+  //     .set('exporttype', exporttype)
+  //     .set('pbranchname', branchname);
+  //   let url = 'https://gstglobal.kapilit.com/api/CentralSuppliances/Central/GetGlobalProfitLossMonthWiseReport';
+  //   return this.http.get<string[]>(url, { params: params });
+  // }
 }

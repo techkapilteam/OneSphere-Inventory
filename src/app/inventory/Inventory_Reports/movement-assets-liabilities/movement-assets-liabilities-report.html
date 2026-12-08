@@ -67,6 +67,8 @@
         </div>
       </div>
 
+      <!-- Company / title / period heading removed from the screen so the grid looks like the
+           other Inventory reports (the PDF / Print letterhead still has it). Previous:
       @if (report()) {
       <div class="pl-heading">
         <div class="pl-heading-company">{{ companyName() }}</div>
@@ -76,7 +78,7 @@
           @if (branchName()) { <span>{{ branchName() }}</span> }
         </div>
       </div>
-      }
+      } -->
 
       @if (unmapped().length) {
       <div class="inventory-report-message error pl-unmapped">

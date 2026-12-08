@@ -209,7 +209,9 @@ export class MovementAssetsLiabilitiesReportComponent {
     const n = cols.length;
 
     // A4 landscape; widen the page only when many month columns need it.
-    const margin = 10;
+    // 15mm = the shared letterhead's margin, so the table lines up with its rule
+    // (same as Profit & Loss). Previous: const margin = 10;
+    const margin = 15;
     const minHeadW = 62;
     const amountW = 22;
     const pageW = Math.max(297, 2 * margin + 2 * (minHeadW + n * amountW));
@@ -221,8 +223,8 @@ export class MovementAssetsLiabilitiesReportComponent {
     const pageH = doc.internal.pageSize.getHeight();
     const right = pageW - margin;
     const totalPagesExp = '{total_pages_count_string}';
-    const latest = cols[0]?.label ?? '';
-    const branch = (this.branchName() || '').toUpperCase();
+    // Previous (old per-page heading): const latest = cols[0]?.label ?? '';
+    // Previous (old per-page heading): const branch = (this.branchName() || '').toUpperCase();
     const printedOn = formatDate(new Date(), 'dd/MM/yyyy HH:mm:ss', 'en-US');
 
     const amt = (cell: SideCell, key: string) => this.formatAmount(cell, key);
@@ -244,12 +246,19 @@ export class MovementAssetsLiabilitiesReportComponent {
       columnStyles[n + 1 + i] = { cellWidth: amountW, halign: 'right' };
     }
 
-    const tableTop = 32;
+    // First page: the same company letterhead as Profit & Loss and the other Inventory
+    // reports - logo, company name, address, CIN | GST NO, PAN, title, period, Branch.
+    // Previous: company name + title centred, latest month / branch at the right
+    // (drawn on every page in didDrawPage), table from y = 32 on every page.
+    // const tableTop = 32;
+    const tableTop = this.exportService.drawLetterhead(doc, this.reportTitle, this.periodText());
     autoTable(doc, {
       head: [['LIABILITIES', ...cols.map(c => c.label), 'ASSETS', ...cols.map(c => c.label)]],
       body,
       startY: tableTop,
-      margin: { left: margin, right: margin, top: tableTop, bottom: 16 },
+      showHead: 'everyPage',
+      // Previous: top: tableTop (room for the per-page heading).
+      margin: { left: margin, right: margin, top: 10, bottom: 16 },
       theme: 'plain',
       tableWidth: tableW,
       // Heavier look like the old print: larger type, thicker rules.
@@ -288,17 +297,21 @@ export class MovementAssetsLiabilitiesReportComponent {
         }
       },
       didDrawPage: () => {
-        doc.setTextColor(0);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(14);
-        doc.text(this.companyName() || '', pageW / 2, 13, { align: 'center' });
-        doc.setFontSize(10.5);
-        doc.text(this.reportTitle, pageW / 2, 21, { align: 'center' });
-        doc.text(latest, right, 21, { align: 'right' });
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9.5);
-        doc.text(branch, right, 27, { align: 'right' });
+        // Heading now comes from drawLetterhead (first page). Previous, on every page:
+        // doc.setTextColor(0);
+        // doc.setFont('helvetica', 'bold');
+        // doc.setFontSize(14);
+        // doc.text(this.companyName() || '', pageW / 2, 13, { align: 'center' });
+        // doc.setFontSize(10.5);
+        // doc.text(this.reportTitle, pageW / 2, 21, { align: 'center' });
+        // doc.text(latest, right, 21, { align: 'right' });
+        // doc.setFont('helvetica', 'normal');
+        // doc.setFontSize(9.5);
+        // doc.text(branch, right, 27, { align: 'right' });
 
+        // Footer (every page).
+        doc.setTextColor(0);
+        doc.setFont('helvetica', 'normal');
         doc.setDrawColor(0);
         doc.setLineWidth(0.6);
         doc.line(margin, pageH - 12, right, pageH - 12);
