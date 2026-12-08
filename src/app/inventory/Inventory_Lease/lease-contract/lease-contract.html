@@ -479,10 +479,18 @@
                                 </div>
                             </td>
                             <td><strong>{{ c.contractNo }}</strong><br><small class="inventory-field-hint">{{
-                                    lcDate(c.contractDate) }}</small></td>
+                                    lcDate(c.contractDate) }}</small>
+                                @if (c.renewedFromNo) { <br><small class="inventory-field-hint">Renewal of {{
+                                    c.renewedFromNo }}</small> }
+                                @if (c.renewedToNo) { <br><small class="inventory-field-hint">Renewed as {{
+                                    c.renewedToNo }}</small> }
+                            </td>
                             <td>{{ c.customerName }}</td>
                             <td>{{ c.leaseItems || '-' }}</td>
-                            <td>{{ lcDate(c.startDate) }} → {{ c.endDate ? lcDate(c.endDate) : 'open' }}</td>
+                            <td>{{ lcDate(c.startDate) }} → {{ c.endDate ? lcDate(c.endDate) : 'open' }}
+                                @if (c.terminatedOn) { <br><small class="text-danger">Terminated {{
+                                    lcDate(c.terminatedOn) }}</small> }
+                            </td>
                             <td>{{ c.billingCycle }} / {{ c.billingMode }}</td>
                             <td class="text-end">{{ c.rentTotal | number:'1.2-2' }}</td>
                             <td>{{ c.onLeaseCount }} / {{ c.assetCount }} on lease · {{ c.meterCount }} meters</td>
@@ -503,6 +511,30 @@
                                     @if (c.status === 'suspended') {
                                     <button type="button" class="erp-btn btn-white btn-sm"
                                         (click)="lcStatusAction(c, 'resume')">Resume</button>
+                                    }
+                                    @if (['active', 'suspended'].includes(c.status)) {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcOpenAmend(c)">Amend</button>
+                                    }
+                                    @if (lcCanDeposit(c)) {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcOpenDeposit(c)">Deposit</button>
+                                    }
+                                    @if (c.status === 'expired') {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'extend')">Extend</button>
+                                    }
+                                    @if (lcCanRenew(c)) {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcOpenRenew(c)">Renew</button>
+                                    }
+                                    @if (['active', 'suspended', 'expired'].includes(c.status)) {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'terminate')">Terminate</button>
+                                    }
+                                    @if (['expired', 'terminated'].includes(c.status)) {
+                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                        (click)="lcStatusAction(c, 'close')">Close</button>
                                     }
                                 </div>
                             </td>
@@ -555,11 +587,75 @@
                                     </table>
                                     <div class="inventory-field-hint lc-meta">
                                         Deposit ₹{{ d.securityDeposit | number:'1.2-2' }} · Escalation {{
-                                        d.escalationPct }}% / year · Branch {{ d.branchName || '-' }}
+                                        d.escalationPct }}% / year
+                                        @if (lcNextEscalation(d); as nextEsc) { (next {{ nextEsc }}) }
+                                        · Branch {{ d.branchName || '-' }}
+                                        @if (d.lastBilledTo) { · Billed to {{ lcDate(d.lastBilledTo) }} }
+                                        @if (d.terminatedOn) { · <span class="text-danger">Terminated {{
+                                            lcDate(d.terminatedOn) }}: {{ d.terminationReason }}
+                                            @if (d.terminationCharge > 0) { (charge ₹{{ d.terminationCharge |
+                                            number:'1.2-2' }}) }</span> }
                                         @for (s of d.suspensions; track s.id) { · Suspended {{ lcDate(s.fromDate) }} →
                                         {{ s.toDate ? lcDate(s.toDate) : 'now' }} ({{ s.reason }}) }
                                         @if (d.remarks) { · {{ d.remarks }} }
                                     </div>
+                                    @if (d.amendments.length) {
+                                    <div class="pr-expand-hdr" style="margin-top:10px"><i
+                                            class="pi pi-history"></i><span>Changes (amendments)</span></div>
+                                    <table class="pr-expand-items-table">
+                                        <thead>
+                                            <tr>
+                                                <th>From</th>
+                                                <th>Asset / Meter</th>
+                                                <th>Change</th>
+                                                <th>Reason</th>
+                                                <th>Status</th>
+                                                <th></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @for (a of d.amendments; track a.id) {
+                                            <tr
+                                                [style.text-decoration]="a.status === 'cancelled' ? 'line-through' : null">
+                                                <td>{{ lcDate(a.effectiveFrom) }}</td>
+                                                <td>{{ a.assetName }}@if (a.meterName) { - {{ a.meterName }} }</td>
+                                                <td>{{ lcAmendmentText(a) }}</td>
+                                                <td>{{ a.reason }}</td>
+                                                <td>{{ a.status === 'cancelled' ? 'Cancelled' : 'Active' }}</td>
+                                                <td>@if (a.canCancel) {
+                                                    <button type="button" class="erp-btn btn-white btn-sm"
+                                                        (click)="lcCancelAmendment(d.id, a)">Cancel</button> }
+                                                </td>
+                                            </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                    }
+                                                                        @if (d.deposit && (d.deposit.entries.length || d.deposit.agreed > 0)) {
+                                    <div class="pr-expand-hdr" style="margin-top:10px"><i class="pi pi-wallet"></i>
+                                        <span>Security deposit: agreed ₹{{ d.deposit.agreed | number:'1.2-2' }} · received ₹{{ d.deposit.received | number:'1.2-2' }}
+                                            · refunded ₹{{ d.deposit.refunded | number:'1.2-2' }} · adjusted ₹{{ d.deposit.adjusted | number:'1.2-2' }}
+                                            · <strong>held ₹{{ d.deposit.balance | number:'1.2-2' }}</strong></span></div>
+                                    @if (d.deposit.entries.length) {
+                                    <table class="pr-expand-items-table">
+                                        <thead><tr><th>Date</th><th>Entry</th><th class="text-end">Amount</th><th>Voucher / JV</th><th>Remarks</th><th>Status</th><th></th></tr></thead>
+                                        <tbody>
+                                            @for (e of d.deposit.entries; track e.id) {
+                                            <tr [style.text-decoration]="e.status === 'cancelled' ? 'line-through' : null">
+                                                <td>{{ lcDate(e.entryDate) }}</td>
+                                                <td>{{ lcDepositLabels[e.entryType] }}</td>
+                                                <td class="text-end">{{ e.amount | number:'1.2-2' }}</td>
+                                                <td>{{ e.voucherNo || e.jvNo || '-' }}@if (e.reversalJvNo) { <br><small class="inventory-field-hint">reversed: {{ e.reversalJvNo }}</small> }</td>
+                                                <td>{{ e.remarks || '-' }}</td>
+                                                <td>{{ e.status === 'cancelled' ? 'Cancelled' : 'Active' }}</td>
+                                                <td>@if (e.status === 'active') {
+                                                    <button type="button" class="erp-btn btn-white btn-sm" (click)="lcCancelDeposit(d.id, e)">Cancel</button> }</td>
+                                            </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                    }
+                                    }
                                     }
                                 </div>
                             </td>
@@ -577,5 +673,326 @@
         </section>
     </div>
 </div>
+@if (lcEndDialog(); as d) {
+<div class="inventory-modal-backdrop" (click)="lcEndDialog.set(null)">
+    <div class="inventory-modal" style="max-width:460px" (click)="$event.stopPropagation()">
+        <div class="inventory-modal-header">
+            <h3>{{ d.action === 'terminate' ? 'Terminate' : d.action === 'extend' ? 'Extend' : 'Close' }} {{
+                d.contract.contractNo }}</h3>
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close"
+                (click)="lcEndDialog.set(null)"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+            <p class="inventory-field-hint">
+                @if (d.action === 'terminate') {
+                Billing stops on the termination date; the last bill (Lease Billing) adds the termination charge. Return
+                the assets, then close the contract.
+                } @else if (d.action === 'extend') {
+                The contract ended on {{ lcDate(d.contract.endDate) }}. Give it a new end date to make it active again.
+                } @else {
+                Closing needs every asset returned, billing up to the end / termination date (incl. any termination
+                charge) and no draft lease invoice.
+                }
+            </p>
+            @if (d.action === 'close' && d.contract.depositBalance > 0) {
+            <p class="text-danger" style="margin-top:-4px">
+                <i class="pi pi-exclamation-triangle"></i> A security deposit of ₹{{ d.contract.depositBalance | number:'1.2-2' }} is still held.
+                Refund or adjust it (Deposit) before or after closing.
+            </p>
+            }
+            @if (d.action !== 'close') {
+            <div class="erp-form-group">
+                <label class="erp-label">{{ d.action === 'terminate' ? 'Termination date' : 'New end date' }} <span
+                        class="text-danger">*</span></label>
+                <div class="inventory-date-wrap">
+                    <p-datepicker [ngModel]="d.date" (ngModelChange)="lcPatchEndDialog({ date: $event })"
+                        [ngModelOptions]="{ standalone: true }" [minDate]="lcEndDialogMinDate(d)"
+                        [maxDate]="lcEndDialogMaxDate(d)" dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY"
+                        [readonlyInput]="true" [showIcon]="false" appendTo="body" styleClass="w-100" [baseZIndex]="3000"
+                        inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                    <i class="pi pi-calendar inventory-date-icon"></i>
+                </div>
+            </div>
+            }
+            @if (d.action === 'terminate') {
+            <div class="erp-form-group">
+                <label class="erp-label">Termination charge (₹)</label>
+                <input class="erp-input" type="number" min="0" step="0.01" placeholder="0 (none)" [ngModel]="d.charge"
+                    (ngModelChange)="lcPatchEndDialog({ charge: $event })" />
+            </div>
+            }
+            <div class="erp-form-group">
+                <label class="erp-label">Reason @if (d.action === 'terminate') { <span class="text-danger">*</span>
+                    }</label>
+                <input class="erp-input" type="text"
+                    [placeholder]="d.action === 'terminate' ? 'Why the contract ends early' : 'Optional'"
+                    [ngModel]="d.reason" (ngModelChange)="lcPatchEndDialog({ reason: $event })" />
+            </div>
+        </div>
+        <div class="inventory-form-actions">
+            <button type="button" class="erp-btn btn-white" (click)="lcEndDialog.set(null)">Cancel</button>
+            <button type="button" class="erp-btn" [class.btn-danger]="d.action !== 'extend'"
+                [class.btn-primary]="d.action === 'extend'" [disabled]="d.saving" (click)="lcConfirmEndDialog()">
+                <i [class]="d.saving ? 'pi pi-spin pi-spinner' : 'pi pi-check'"></i>
+                {{ d.action === 'terminate' ? 'Terminate' : d.action === 'extend' ? 'Extend' : 'Close Contract' }}
+            </button>
+        </div>
+    </div>
+</div>
+}
+
+@if (lcRenewDialog(); as d) {
+<div class="inventory-modal-backdrop" (click)="lcRenewDialog.set(null)">
+    <div class="inventory-modal" style="max-width:560px" (click)="$event.stopPropagation()">
+        <div class="inventory-modal-header">
+            <h3>Renew {{ d.contract.contractNo }}</h3>
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close"
+                (click)="lcRenewDialog.set(null)"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+            <p class="inventory-field-hint">
+                A new contract starts on <strong>{{ lcDate(lcRenewStart(d) ? toIsoDate(lcRenewStart(d)) : null)
+                    }}</strong> with the machines on lease
+                (no new challan; meters continue from their last reading, rates copied). {{ d.contract.contractNo }} is
+                closed.
+                It must be billed up to {{ lcDate(d.contract.endDate) }} first.
+            </p>
+            <div class="inventory-transaction-header">
+                <div class="erp-form-group">
+                    <label class="erp-label">New end date</label>
+                    <div class="inventory-date-wrap">
+                        <p-datepicker [ngModel]="d.endDate" (ngModelChange)="lcPatchRenew({ endDate: $event })"
+                            [ngModelOptions]="{ standalone: true }" [minDate]="lcRenewStart(d)" [showClear]="true"
+                            dateFormat="dd-M-yy" placeholder="Open-ended" [readonlyInput]="true" [showIcon]="false"
+                            appendTo="body" styleClass="w-100" [baseZIndex]="3000"
+                            inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                        <i class="pi pi-calendar inventory-date-icon"></i>
+                    </div>
+                </div>
+                <div class="erp-form-group">
+                    <label class="erp-label">Escalation % / year</label>
+                    <input class="erp-input" type="number" min="0" max="100" step="0.01" [ngModel]="d.escalationPct"
+                        (ngModelChange)="lcPatchRenew({ escalationPct: $event })" />
+                </div>
+                <div class="erp-form-group">
+                    <label class="erp-label">Security Deposit (₹)</label>
+                    <input class="erp-input" type="number" min="0" step="0.01" [ngModel]="d.securityDeposit"
+                        (ngModelChange)="lcPatchRenew({ securityDeposit: $event })" />
+                </div>
+            </div>
+            <table class="pr-expand-items-table" style="margin:10px 0">
+                <thead>
+                    <tr>
+                        <th>Machine carried over</th>
+                        <th class="text-end">Current rent</th>
+                        <th style="width:140px">New rent / cycle (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (r of d.rents; track r.leaseAssetId; let i = $index) {
+                    <tr>
+                        <td>{{ r.label }}</td>
+                        <td class="text-end">{{ r.current | number:'1.2-2' }}</td>
+                        <td><input class="erp-input inventory-grid-input" type="number" min="0" step="0.01"
+                                [ngModel]="r.rent" (ngModelChange)="lcPatchRenewRent(i, $event)" /></td>
+                    </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="erp-form-group">
+                <label class="erp-label">Remarks</label>
+                <input class="erp-input" type="text" placeholder="e.g. Renewed for one year" [ngModel]="d.remarks"
+                    (ngModelChange)="lcPatchRenew({ remarks: $event })" />
+            </div>
+        </div>
+        <div class="inventory-form-actions">
+            <button type="button" class="erp-btn btn-white" (click)="lcRenewDialog.set(null)">Cancel</button>
+            <button type="button" class="erp-btn btn-primary" [disabled]="d.saving" (click)="lcConfirmRenew()">
+                <i [class]="d.saving ? 'pi pi-spin pi-spinner' : 'pi pi-refresh'"></i> Renew
+            </button>
+        </div>
+    </div>
+</div>
+}
+@if (lcAmendDialog(); as d) {
+<div class="inventory-modal-backdrop" (click)="lcAmendDialog.set(null)">
+    <div class="inventory-modal" style="max-width:760px" (click)="$event.stopPropagation()">
+        <div class="inventory-modal-header">
+            <h3>Amend {{ d.contract.contractNo }}</h3>
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close"
+                (click)="lcAmendDialog.set(null)"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+            <p class="inventory-field-hint">
+                The change applies from the start of a bill: the next unbilled day ({{
+                lcDate(d.contract.nextAmendmentFrom) }}) or a later
+                billing-cycle start. Escalation still applies on top of a new rent. Change only what differs; unchanged
+                rows are not sent.
+            </p>
+            <div class="inventory-transaction-header">
+                <div class="erp-form-group">
+                    <label class="erp-label">Applies from <span class="text-danger">*</span></label>
+                    <div class="inventory-date-wrap">
+                        <p-datepicker [ngModel]="d.date" (ngModelChange)="lcPatchAmend({ date: $event })"
+                            [ngModelOptions]="{ standalone: true }"
+                            [minDate]="fromIsoDate(d.contract.nextAmendmentFrom)"
+                            [maxDate]="fromIsoDate(d.contract.endDate)" dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY"
+                            [readonlyInput]="true" [showIcon]="false" appendTo="body" [baseZIndex]="3000"
+                            styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                        <i class="pi pi-calendar inventory-date-icon"></i>
+                    </div>
+                </div>
+                <div class="erp-form-group inventory-header-col-6">
+                    <label class="erp-label">Reason <span class="text-danger">*</span></label>
+                    <input class="erp-input" type="text" placeholder="e.g. Annual rent revision" [ngModel]="d.reason"
+                        (ngModelChange)="lcPatchAmend({ reason: $event })" />
+                </div>
+            </div>
+
+            @if (d.rents.length) {
+            <div class="pr-expand-hdr" style="margin-top:10px"><i class="pi pi-wallet"></i><span>Rent per cycle</span>
+            </div>
+            <table class="pr-expand-items-table">
+                <thead>
+                    <tr>
+                        <th>Machine</th>
+                        <th class="text-end">Current</th>
+                        <th style="width:150px">New (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (r of d.rents; track r.leaseAssetId; let i = $index) {
+                    <tr>
+                        <td>{{ r.label }}</td>
+                        <td class="text-end">{{ r.current | number:'1.2-2' }}</td>
+                        <td><input class="erp-input inventory-grid-input" type="number" min="0" step="0.01"
+                                [ngModel]="r.rent" (ngModelChange)="lcPatchAmendRent(i, $event)" /></td>
+                    </tr>
+                    }
+                </tbody>
+            </table>
+            }
+
+            @if (d.meters.length) {
+            <div class="pr-expand-hdr" style="margin-top:10px"><i class="pi pi-gauge"></i><span>Meter rates</span></div>
+            <table class="pr-expand-items-table">
+                <thead>
+                    <tr>
+                        <th>Meter</th>
+                        <th style="width:110px">Rate / unit</th>
+                        <th style="width:110px">Free / cycle</th>
+                        <th style="width:120px">Minimum (₹)</th>
+                        <th>Slabs</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (m of d.meters; track m.leaseMeterId; let i = $index) {
+                    <tr [style.background]="lcAmendMeterChanged(m) ? 'rgba(245, 158, 11, .08)' : null">
+                        <td>{{ m.label }}<br><small class="inventory-field-hint">now: @ {{ m.current.rate }}, {{
+                                m.current.freeQty }} free{{ m.current.slabs.length ? ', ' + m.current.slabs.length + '
+                                slab(s)' : '' }}</small></td>
+                        <td>@if (m.slabs.length) { <span class="inventory-grid-static-value">by slabs</span> }
+                            @else { <input class="erp-input inventory-grid-input" type="number" min="0" step="0.0001"
+                                [ngModel]="m.rate" (ngModelChange)="lcPatchAmendMeter(i, { rate: $event })" /> }</td>
+                        <td><input class="erp-input inventory-grid-input" type="number" min="0" [ngModel]="m.freeQty"
+                                (ngModelChange)="lcPatchAmendMeter(i, { freeQty: $event })" /></td>
+                        <td><input class="erp-input inventory-grid-input" type="number" min="0" step="0.01"
+                                [ngModel]="m.minCharge" (ngModelChange)="lcPatchAmendMeter(i, { minCharge: $event })" />
+                        </td>
+                        <td>
+                            @for (s of m.slabs; track $index; let k = $index) {
+                            <div class="lc-slab-row">
+                                <input class="erp-input" type="number" min="0" style="width:80px" [ngModel]="s.fromQty"
+                                    (ngModelChange)="lcPatchAmendSlab(i, k, { fromQty: $event })" />
+                                <span>to</span>
+                                <input class="erp-input" type="number" min="0" style="width:80px" placeholder="no limit"
+                                    [ngModel]="s.toQty"
+                                    (ngModelChange)="lcPatchAmendSlab(i, k, { toQty: $event === '' ? null : $event })" />
+                                <span>@ ₹</span>
+                                <input class="erp-input" type="number" min="0" step="0.0001" style="width:80px"
+                                    [ngModel]="s.slabRate"
+                                    (ngModelChange)="lcPatchAmendSlab(i, k, { slabRate: $event })" />
+                                <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove slab"
+                                    (click)="lcRemoveAmendSlab(i, k)"><i class="pi pi-times"></i></button>
+                            </div>
+                            }
+                            <button type="button" class="erp-btn btn-white btn-sm" (click)="lcAddAmendSlab(i)"><i
+                                    class="pi pi-plus"></i> Slab</button>
+                        </td>
+                    </tr>
+                    }
+                </tbody>
+            </table>
+            }
+        </div>
+        <div class="inventory-form-actions">
+            <button type="button" class="erp-btn btn-white" (click)="lcAmendDialog.set(null)">Cancel</button>
+            <button type="button" class="erp-btn btn-primary" [disabled]="d.saving" (click)="lcConfirmAmend()">
+                <i [class]="d.saving ? 'pi pi-spin pi-spinner' : 'pi pi-check'"></i> Save Change
+            </button>
+        </div>
+    </div>
+</div>
+}
+@if (lcDepositDialog(); as d) {
+<div class="inventory-modal-backdrop" (click)="lcDepositDialog.set(null)">
+    <div class="inventory-modal" style="max-width:480px" (click)="$event.stopPropagation()">
+        <div class="inventory-modal-header">
+            <h3>Security deposit · {{ d.contract.contractNo }}</h3>
+            <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close" (click)="lcDepositDialog.set(null)"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+            <p class="inventory-field-hint">
+                Held now: <strong>₹{{ d.contract.depositBalance | number:'1.2-2' }}</strong> (agreed ₹{{ d.contract.securityDeposit | number:'1.2-2' }}).
+                @if (d.entryType === 'adjusted') {
+                Adjusting posts a journal entry: Dr Security Deposits Received / Cr the customer.
+                } @else {
+                Post the {{ d.entryType === 'received' ? 'Receipt' : 'Payment' }} voucher against <strong>SECURITY DEPOSITS RECEIVED</strong> (the customer's sub-ledger), then record its number here.
+                }
+            </p>
+            <div class="erp-form-group">
+                <label class="erp-label">Entry</label>
+                <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="lcDepositTypeOptions"
+                    bindLabel="label" bindValue="value" [searchable]="false" [clearable]="false"
+                    [ngModel]="d.entryType" (ngModelChange)="lcPatchDeposit({ entryType: $event })">
+                </ng-select>
+            </div>
+            <div class="inventory-transaction-header">
+                <div class="erp-form-group">
+                    <label class="erp-label">Date</label>
+                    <div class="inventory-date-wrap">
+                        <p-datepicker [ngModel]="d.date" (ngModelChange)="lcPatchDeposit({ date: $event })" [ngModelOptions]="{ standalone: true }"
+                            [maxDate]="lcToday" dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false"
+                            appendTo="body" [baseZIndex]="3000" styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                        <i class="pi pi-calendar inventory-date-icon"></i>
+                    </div>
+                </div>
+                <div class="erp-form-group">
+                    <label class="erp-label">Amount (₹) <span class="text-danger">*</span></label>
+                    <input class="erp-input" type="number" min="0" step="0.01"
+                        [ngModel]="d.amount" (ngModelChange)="lcPatchDeposit({ amount: $event })" />
+                </div>
+            </div>
+            @if (d.entryType !== 'adjusted') {
+            <div class="erp-form-group">
+                <label class="erp-label">{{ d.entryType === 'received' ? 'Receipt' : 'Payment' }} voucher no. <span class="text-danger">*</span></label>
+                <input class="erp-input" type="text" [ngModel]="d.voucherNo" (ngModelChange)="lcPatchDeposit({ voucherNo: $event })" />
+            </div>
+            }
+            <div class="erp-form-group">
+                <label class="erp-label">Remarks</label>
+                <input class="erp-input" type="text" [placeholder]="d.entryType === 'adjusted' ? 'e.g. against final bill INV…' : 'e.g. cheque no.'"
+                    [ngModel]="d.remarks" (ngModelChange)="lcPatchDeposit({ remarks: $event })" />
+            </div>
+        </div>
+        <div class="inventory-form-actions">
+            <button type="button" class="erp-btn btn-white" (click)="lcDepositDialog.set(null)">Cancel</button>
+            <button type="button" class="erp-btn btn-primary" [disabled]="d.saving" (click)="lcConfirmDeposit()">
+                <i [class]="d.saving ? 'pi pi-spin pi-spinner' : 'pi pi-check'"></i> Save
+            </button>
+        </div>
+    </div>
+</div>
+}
 
 <app-inventory-quick-add-modal [host]="quickAddHost"></app-inventory-quick-add-modal>

@@ -60,9 +60,8 @@ export const METER_UNIT_SUGGESTIONS = ['copies', 'pages', 'prints', 'hours', 'kW
 export type LeaseBillingCycle = 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
 export type LeaseBillingMode = 'arrears' | 'advance';
 export type LeaseContractStatus = 'draft' | 'active' | 'suspended' | 'expired' | 'terminated' | 'closed' | 'cancelled';
-export type LeaseAssetStatus = 'planned' | 'on_lease' | 'under_repair' | 'returned';
-export type LeaseStatusAction = 'activate' | 'cancel' | 'suspend' | 'resume';
-
+export type LeaseAssetStatus = 'planned' | 'on_lease' | 'under_repair' | 'returned' | 'renewed';
+export type LeaseStatusAction = 'activate' | 'cancel' | 'suspend' | 'resume' | 'terminate' | 'extend' | 'close';
 export interface LeaseSlab { id?: number; fromQty: number | null; toQty: number | null; slabRate: number | null; }
 
 export interface LeaseRate {
@@ -141,6 +140,17 @@ export interface LeaseContract {
   contractMinCharge: number;
   status: LeaseContractStatus;
   lastBilledTo: string | null;
+    // phase 6
+  terminatedOn: string | null;
+  terminationReason: string | null;
+  terminationCharge: number;
+  closedAt: string | null;
+  renewedFromId: number | null;
+  renewedFromNo: string | null;
+  renewedToNo: string | null;
+  amendments: LeaseAmendment[];
+  nextAmendmentFrom: string | null;
+  deposit: LeaseDepositSummary | null;
   rentTotal: number;
   remarks: string | null;
   assets: LeaseAsset[];
@@ -163,6 +173,82 @@ export interface LeaseContractRequest {
   assets: LeaseAsset[];
 }
 
+/** Phase 6b: renewal into a new contract (assets on lease carried over). */
+export interface LeaseRenewRequest {
+  endDate: string | null;
+  escalationPct?: number | null;
+  securityDeposit?: number | null;
+  remarks?: string | null;
+  assets: { leaseAssetId: number; rentAmount: number }[];
+}
+
+/** Phase 6c: a change of rent / meter rate from a billing-period start. */
+export interface LeaseAmendment {
+  id: number;
+  amendmentType: 'rent' | 'rate';
+  effectiveFrom: string;
+  leaseAssetId: number | null;
+  leaseMeterId: number | null;
+  assetName: string | null;
+  meterName: string | null;
+  oldRent: number | null;
+  newRent: number | null;
+  oldTerms: { rate: number; free_qty: number; min_charge: number; slabs: { from_qty: number; to_qty: number | null; slab_rate: number }[] } | null;
+  newTerms: { rate: number; free_qty: number; min_charge: number; slabs: { from_qty: number; to_qty: number | null; slab_rate: number }[] } | null;
+  reason: string | null;
+  status: 'active' | 'cancelled';
+  createdAt: string | null;
+  cancelledAt: string | null;
+  canCancel: boolean;
+}
+
+export interface LeaseAmendmentRequest {
+  effectiveFrom: string;
+  reason: string;
+  changes: (
+    { type: 'rent'; leaseAssetId: number; rentAmount: number } |
+    { type: 'rate'; leaseMeterId: number; rate: number; freeQty: number; minCharge: number; slabs: { fromQty: number; toQty: number | null; slabRate: number }[] }
+  )[];
+}
+
+/** Phase 6d: security deposit register. */
+export type LeaseDepositType = 'received' | 'refunded' | 'adjusted';
+
+export interface LeaseDepositEntry {
+  id: number;
+  entryType: LeaseDepositType;
+  entryDate: string;
+  amount: number;
+  voucherNo: string | null;
+  jvNo: string | null;
+  reversalJvNo: string | null;
+  remarks: string | null;
+  status: 'active' | 'cancelled';
+  createdAt: string | null;
+  cancelledAt: string | null;
+}
+
+export interface LeaseDepositSummary {
+  agreed: number;
+  received: number;
+  refunded: number;
+  adjusted: number;
+  balance: number;
+  entries: LeaseDepositEntry[];
+}
+
+export interface LeaseDepositRequest {
+  entryType: LeaseDepositType;
+  entryDate: string | null;
+  amount: number;
+  voucherNo?: string | null;
+  remarks?: string | null;
+}
+
+export const LEASE_DEPOSIT_TYPE_LABELS: Record<LeaseDepositType, string> = {
+  received: 'Received', refunded: 'Refunded', adjusted: 'Adjusted against dues'
+};
+
 export interface LeaseContractListItem {
   id: number;
   contractNo: string;
@@ -177,6 +263,12 @@ export interface LeaseContractListItem {
   status: LeaseContractStatus;
   branchName: string | null;
   lastBilledTo: string | null;
+  terminatedOn: string | null;
+  terminationCharge: number;
+  renewedFromId: number | null;
+  renewedFromNo: string | null;
+  renewedToNo: string | null;
+  depositBalance: number;
   assetCount: number;
   onLeaseCount: number;
   meterCount: number;
@@ -204,7 +296,7 @@ export const LEASE_MODE_OPTIONS: { value: LeaseBillingMode; label: string }[] = 
 export const LEASE_STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', active: 'Active', suspended: 'Suspended', expired: 'Expired',
   terminated: 'Terminated', closed: 'Closed', cancelled: 'Cancelled',
-  planned: 'To hand over', on_lease: 'On lease', under_repair: 'Under repair', returned: 'Returned'
+  planned: 'To hand over', on_lease: 'On lease', under_repair: 'Under repair', returned: 'Returned', renewed: 'Renewed'
 };
 
 // ── handover / return (phase 3) ────────────────────────────────────────────
@@ -357,6 +449,8 @@ export interface LeaseDueRow {
   billingMode: string | null;
   status: string | null;
   lastBilledTo: string | null;
+  endDate: string | null;
+  terminatedOn: string | null;
   periodFrom: string;
   periodTo: string;
   cycleEnd: string;
@@ -446,3 +540,4 @@ export interface LeaseBill {
 export const LEASE_DUE_STATE_LABELS: Record<LeaseDueState, string> = {
   ready: 'Ready', check: 'Ready - check', not_due: 'Not due', nothing: 'Nothing to bill', ended: 'Ended'
 };
+

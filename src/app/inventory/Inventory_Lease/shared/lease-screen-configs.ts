@@ -28,7 +28,9 @@ export const leaseContractConfig: InventoryScreenConfig = {
     { name: 'Charge items: Service marked "Can Be a Rent / Usage Charge"', status: 'Required' },
     { name: 'Meter Types', status: 'Required' }
   ],
-  outputImpact: 'Active contracts feed Handover / Return, Meter Readings and Lease Billing (which creates the Sales Invoice).',
+    outputImpact: 'Active contracts feed Handover / Return, Meter Readings and Lease Billing (which creates the Sales Invoice). ' +
+    'A contract past its end date becomes Expired (Extend to continue); Terminate ends it early with an optional charge on the last bill; ' +
+    'Close it once the assets are back and the last period is billed.',
   // the shared customer picker (with "+ Add Customer") comes from the screen shell
   fields: [{ key: 'customer', label: 'Customer', type: 'select', options: [], addMaster: 'Customer' }]
 };
