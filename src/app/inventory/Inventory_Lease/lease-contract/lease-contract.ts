@@ -11,7 +11,7 @@ import { LeaseService } from '../shared/lease.service';
 import {
   LEASE_CYCLE_OPTIONS, LEASE_MODE_OPTIONS, LEASE_STATUS_LABELS, LeasableAsset, LeasableSerial, LeaseAsset,
   LeaseBillingCycle, LeaseBillingMode, LeaseChargeItem, LeaseContract, LeaseContractListItem, LeaseContractRequest,
-  LeaseMeter, LeaseRate, LeaseSlab, LeaseStatusAction, MeterType
+  LeaseMeter, LeaseRate, LeaseSlab, LeaseStatusAction, MeterType,LeaseAmendment,LeaseAmendmentRequest,LEASE_DEPOSIT_TYPE_LABELS,LeaseDepositEntry,LeaseDepositType
 } from '../shared/lease.models';
 
 /* Lease Contracts (v2). Extends the screen shell only for the shared customer picker, the quick-add
@@ -53,6 +53,50 @@ function fromIso(v: string | null | undefined): Date | null {
   return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
 }
 const num = (v: unknown): number => (v === null || v === undefined || v === '' ? 0 : Number(v));
+/** Phase 6: Terminate / Extend / Close dialog. */
+interface LcEndDialog {
+  action: 'terminate' | 'extend' | 'close';
+  contract: LeaseContractListItem;
+  date: Date | null;       // terminate: termination date; extend: new end date
+  reason: string;
+  charge: number | null;   // terminate only
+  saving: boolean;
+}
+/** Phase 6b: Renew dialog. */
+interface LcRenewDialog {
+  contract: LeaseContract;
+  endDate: Date | null;
+  escalationPct: number | null;
+  securityDeposit: number | null;
+  remarks: string;
+  rents: { leaseAssetId: number; label: string; current: number; rent: number | null }[];
+  saving: boolean;
+}
+
+/** Phase 6c: Amend dialog. */
+interface LcAmendSlab { fromQty: number | null; toQty: number | null; slabRate: number | null; }
+interface LcAmendDialog {
+  contract: LeaseContract;
+  date: Date | null;
+  reason: string;
+  rents: { leaseAssetId: number; label: string; current: number; rent: number | null }[];
+  meters: {
+    leaseMeterId: number; label: string; unit: string;
+    current: { rate: number; freeQty: number; minCharge: number; slabs: LcAmendSlab[] };
+    rate: number | null; freeQty: number | null; minCharge: number | null; slabs: LcAmendSlab[];
+  }[];
+  saving: boolean;
+}
+/** Phase 6d: Deposit dialog. */
+interface LcDepositDialog {
+  contract: LeaseContractListItem;
+  entryType: LeaseDepositType;
+  date: Date | null;
+  amount: number | null;
+  voucherNo: string;
+  remarks: string;
+  saving: boolean;
+}
 
 @Component({
   selector: 'app-inventory-lease-contract',
@@ -85,8 +129,15 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
   /** "asset-meter" whose slab editor is open. */
   readonly lcOpenSlabs = signal<string | null>(null);
   readonly lcSaving = signal(false);
-
+  readonly lcEndDialog = signal<LcEndDialog | null>(null);
   /** Draft (or new): everything editable. Active / suspended: header locked, only new assets. */
+  readonly lcRenewDialog = signal<LcRenewDialog | null>(null);
+  readonly lcAmendDialog = signal<LcAmendDialog | null>(null);
+  readonly lcDepositDialog = signal<LcDepositDialog | null>(null);
+  readonly lcDepositLabels = LEASE_DEPOSIT_TYPE_LABELS;
+  readonly lcDepositTypeOptions: { value: LeaseDepositType; label: string }[] =
+    (['received', 'refunded', 'adjusted'] as LeaseDepositType[]).map(value => ({ value, label: LEASE_DEPOSIT_TYPE_LABELS[value] }));
+  readonly lcToday = new Date();
   readonly lcFullEdit = computed(() => !this.lcEditing() || this.lcEditing()!.status === 'draft');
   readonly lcReadOnly = computed(() => !!this.lcEditing() && !['draft', 'active', 'suspended'].includes(this.lcEditing()!.status));
 
@@ -451,7 +502,11 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     return parts.join(' · ');
   }
 
-  lcStatusAction(c: { id: number; contractNo: string }, action: LeaseStatusAction): void {
+  lcStatusAction(c: LeaseContractListItem, action: LeaseStatusAction): void {
+    if (action === 'terminate' || action === 'extend' || action === 'close') {
+      this.lcOpenEndDialog(c, action);
+      return;
+    }
     let extra: { date?: string; reason?: string } | undefined;
     if (action === 'suspend') {
       const reason = window.prompt(`Reason for suspending ${c.contractNo}:`);
@@ -478,13 +533,365 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     });
   }
 
+    // ── phase 6: terminate / extend / close ────────────────────────────────────
+  lcOpenEndDialog(c: LeaseContractListItem, action: 'terminate' | 'extend' | 'close'): void {
+    this.lcEndDialog.set({ action, contract: c, date: action === 'terminate' ? new Date() : null, reason: '', charge: null, saving: false });
+  }
+
+  lcPatchEndDialog(patch: Partial<LcEndDialog>): void {
+    this.lcEndDialog.update(d => (d ? { ...d, ...patch } : d));
+  }
+
+  /** Earliest date the dialog may pick: termination after the last billed day; extension after the current end. */
+  lcEndDialogMinDate(d: LcEndDialog): Date | null {
+    const c = d.contract;
+    if (d.action === 'terminate') {
+      const base = fromIso(c.lastBilledTo) ?? fromIso(c.startDate);
+      if (!base) return null;
+      const next = new Date(base);
+      if (c.lastBilledTo) next.setDate(next.getDate() + 1);
+      return next;
+    }
+    if (d.action === 'extend') {
+      const end = fromIso(c.endDate);
+      if (!end) return null;
+      const next = new Date(end); next.setDate(next.getDate() + 1);
+      return next;
+    }
+    return null;
+  }
+
+  lcEndDialogMaxDate(d: LcEndDialog): Date | null {
+    return d.action === 'terminate' ? fromIso(d.contract.endDate) : null;
+  }
+
+  lcConfirmEndDialog(): void {
+    const d = this.lcEndDialog();
+    if (!d || d.saving) return;
+    const extra: { date?: string; reason?: string; charge?: number; endDate?: string } = {};
+    if (d.action === 'terminate') {
+      if (!d.date) { this.lcToast.error('Enter the termination date.'); return; }
+      if (!d.reason.trim()) { this.lcToast.error('Enter the reason for the termination.'); return; }
+      if (num(d.charge) < 0) { this.lcToast.error('The termination charge cannot be negative.'); return; }
+      extra.date = toIso(d.date)!;
+      extra.reason = d.reason.trim();
+      extra.charge = num(d.charge);
+    } else if (d.action === 'extend') {
+      if (!d.date) { this.lcToast.error('Enter the new end date.'); return; }
+      extra.endDate = toIso(d.date)!;
+      if (d.reason.trim()) extra.reason = d.reason.trim();
+    } else if (d.reason.trim()) {
+      extra.reason = d.reason.trim();
+    }
+    this.lcPatchEndDialog({ saving: true });
+    this.lcApi.setContractStatus(d.contract.id, d.action, extra).subscribe({
+      next: res => {
+        this.lcEndDialog.set(null);
+        this.lcToast.success(res.message || `${d.contract.contractNo} updated.`);
+        this.lcExpanded.update(m => { const n = { ...m }; delete n[d.contract.id]; return n; });
+        this.lcLoadContracts();
+        if (this.lcEditing()?.id === d.contract.id) this.lcClear();
+      },
+      error: err => { this.lcPatchEndDialog({ saving: false }); this.lcFail(err); }
+    });
+  }
+
+  /** Next rent escalation (each contract anniversary), when the contract escalates. */
+  lcNextEscalation(c: LeaseContract): string | null {
+    if (!num(c.escalationPct)) return null;
+    const start = fromIso(c.startDate);
+    if (!start) return null;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const next = new Date(start);
+    while (next <= today) next.setFullYear(next.getFullYear() + 1);
+    const end = fromIso(c.terminatedOn) ?? fromIso(c.endDate);
+    return end && next > end ? null : this.lcDate(toIso(next));
+  }
+
+    // ── phase 6b: renew ───────────────────────────────────────────────────────
+  /** Renew is offered for an active / expired contract with an end date, not yet renewed. */
+  lcCanRenew(c: LeaseContractListItem): boolean {
+    return ['active', 'expired'].includes(c.status) && !!c.endDate && !c.renewedToNo;
+  }
+
+  lcOpenRenew(c: LeaseContractListItem): void {
+    this.lcApi.getContract(c.id).subscribe({
+      next: res => {
+        const d = res.data;
+        if (!d) return;
+        const onLease = d.assets.filter(a => a.status === 'on_lease');
+        if (!onLease.length) { this.lcToast.error(`${d.contractNo} has nothing on lease to carry over; make a new contract instead.`); return; }
+        // default: one more period of the same length, counted in months (a leap year doesn't shift it)
+        const start = fromIso(d.startDate)!, end = fromIso(d.endDate)!;
+        const next = new Date(end);
+        next.setDate(next.getDate() + 1);
+        let months = (next.getFullYear() - start.getFullYear()) * 12 + (next.getMonth() - start.getMonth());
+        if (months <= 0) months = 12;
+        const newEnd = new Date(next.getFullYear(), next.getMonth() + months, next.getDate() - 1);
+        this.lcRenewDialog.set({
+          contract: d, endDate: newEnd, escalationPct: d.escalationPct, securityDeposit: d.securityDeposit, remarks: '',
+          rents: onLease.map(a => ({
+            leaseAssetId: a.id!, label: `${a.productName ?? ''} ${a.serialNo || a.assetRef || ''}`.trim(),
+            current: num(a.rentAmount), rent: num(a.rentAmount)
+          })),
+          saving: false
+        });
+      },
+      error: err => this.lcFail(err)
+    });
+  }
+
+  lcPatchRenew(patch: Partial<LcRenewDialog>): void {
+    this.lcRenewDialog.update(d => (d ? { ...d, ...patch } : d));
+  }
+
+  lcPatchRenewRent(i: number, rent: number | null): void {
+    this.lcRenewDialog.update(d => (d ? { ...d, rents: d.rents.map((r, k) => (k === i ? { ...r, rent } : r)) } : d));
+  }
+
+  /** The renewal starts the day after the old end date. */
+  lcRenewStart(d: LcRenewDialog): Date | null {
+    const end = fromIso(d.contract.endDate);
+    if (!end) return null;
+    const s = new Date(end); s.setDate(s.getDate() + 1);
+    return s;
+  }
+
+  lcConfirmRenew(): void {
+    const d = this.lcRenewDialog();
+    if (!d || d.saving) return;
+    const start = this.lcRenewStart(d);
+    if (d.endDate && start && d.endDate < start) { this.lcToast.error('The new end date cannot be before the renewal starts.'); return; }
+    if (d.rents.some(r => num(r.rent) < 0)) { this.lcToast.error('Rent cannot be negative.'); return; }
+    if (num(d.escalationPct) < 0 || num(d.escalationPct) > 100) { this.lcToast.error('Escalation is a percentage between 0 and 100.'); return; }
+    this.lcPatchRenew({ saving: true });
+    this.lcApi.renewContract(d.contract.id, {
+      endDate: toIso(d.endDate),
+      escalationPct: num(d.escalationPct),
+      securityDeposit: num(d.securityDeposit),
+      remarks: d.remarks.trim() || null,
+      assets: d.rents.map(r => ({ leaseAssetId: r.leaseAssetId, rentAmount: num(r.rent) }))
+    }).subscribe({
+      next: res => {
+        this.lcRenewDialog.set(null);
+        this.lcToast.success(res.message || 'Contract renewed.');
+        this.lcExpanded.update(m => { const n = { ...m }; delete n[d.contract.id]; return n; });
+        this.lcLoadContracts();
+        if (this.lcEditing()?.id === d.contract.id) this.lcClear();
+      },
+      error: err => { this.lcPatchRenew({ saving: false }); this.lcFail(err); }
+    });
+  }
+
+    // ── phase 6c: amendments ──────────────────────────────────────────────────
+  /** Rent of an asset in force on a date: the latest active rent change up to that date, else the contract rent. */
+  lcRentOn(c: LeaseContract, a: LeaseAsset, on: string): number {
+    const change = (c.amendments ?? [])
+      .filter(x => x.status === 'active' && x.amendmentType === 'rent' && x.leaseAssetId === a.id && x.effectiveFrom <= on)
+      .sort((x, y) => (x.effectiveFrom < y.effectiveFrom ? 1 : x.effectiveFrom > y.effectiveFrom ? -1 : y.id - x.id))[0];
+    return change ? num(change.newRent) : num(a.rentAmount);
+  }
+
+  /** Rate plan of a meter in force on a date. */
+  lcRateOn(m: LeaseMeter, on: string): LeaseRate | null {
+    return [...m.rates].filter(r => !r.effectiveFrom || r.effectiveFrom <= on)
+      .sort((x, y) => String(y.effectiveFrom ?? '').localeCompare(String(x.effectiveFrom ?? '')))[0] ?? m.rates[0] ?? null;
+  }
+
+  lcOpenAmend(c: LeaseContractListItem): void {
+    this.lcApi.getContract(c.id).subscribe({
+      next: res => {
+        const d = res.data;
+        if (!d) return;
+        const from = d.nextAmendmentFrom ?? d.startDate;
+        const assets = d.assets.filter(a => ['planned', 'on_lease', 'under_repair'].includes(a.status ?? 'planned'));
+        this.lcAmendDialog.set({
+          contract: d, date: fromIso(from), reason: '',
+          rents: assets.map(a => {
+            const cur = this.lcRentOn(d, a, from);
+            return { leaseAssetId: a.id!, label: `${a.productName ?? ''} ${a.serialNo || a.assetRef || ''}`.trim(), current: cur, rent: cur };
+          }),
+          meters: assets.flatMap(a => a.meters.filter(m => (m.status ?? 'active') === 'active').map(m => {
+            const r = this.lcRateOn(m, from);
+            const slabs = (r?.slabs ?? []).map(s => ({ fromQty: s.fromQty, toQty: s.toQty, slabRate: s.slabRate }));
+            const current = { rate: num(r?.rate), freeQty: num(r?.freeQty), minCharge: num(r?.minCharge), slabs };
+            return {
+              leaseMeterId: m.id!, label: `${a.productName ?? ''} ${a.serialNo || a.assetRef || ''} - ${m.meterName ?? 'Meter'}`.trim(),
+              unit: m.unitName ?? 'unit', current,
+              rate: current.rate, freeQty: current.freeQty, minCharge: current.minCharge, slabs: slabs.map(s => ({ ...s }))
+            };
+          })),
+          saving: false
+        });
+      },
+      error: err => this.lcFail(err)
+    });
+  }
+
+  lcPatchAmend(patch: Partial<LcAmendDialog>): void {
+    this.lcAmendDialog.update(d => (d ? { ...d, ...patch } : d));
+  }
+
+  lcPatchAmendRent(i: number, rent: number | null): void {
+    this.lcAmendDialog.update(d => (d ? { ...d, rents: d.rents.map((r, k) => (k === i ? { ...r, rent } : r)) } : d));
+  }
+
+  lcPatchAmendMeter(i: number, patch: Partial<LcAmendDialog['meters'][number]>): void {
+    this.lcAmendDialog.update(d => (d ? { ...d, meters: d.meters.map((m, k) => (k === i ? { ...m, ...patch } : m)) } : d));
+  }
+
+  lcAddAmendSlab(i: number): void {
+    const m = this.lcAmendDialog()?.meters[i];
+    if (!m) return;
+    const last = m.slabs[m.slabs.length - 1];
+    this.lcPatchAmendMeter(i, { slabs: [...m.slabs, { fromQty: last?.toQty ?? (m.slabs.length ? null : 0), toQty: null, slabRate: null }] });
+  }
+
+  lcPatchAmendSlab(i: number, k: number, patch: Partial<LcAmendSlab>): void {
+    const m = this.lcAmendDialog()?.meters[i];
+    if (!m) return;
+    this.lcPatchAmendMeter(i, { slabs: m.slabs.map((s, j) => (j === k ? { ...s, ...patch } : s)) });
+  }
+
+  lcRemoveAmendSlab(i: number, k: number): void {
+    const m = this.lcAmendDialog()?.meters[i];
+    if (m) this.lcPatchAmendMeter(i, { slabs: m.slabs.filter((_, j) => j !== k) });
+  }
+
+  private lcSlabsKey(slabs: LcAmendSlab[]): string {
+    return JSON.stringify(slabs.map(s => [num(s.fromQty), s.toQty === null || (s.toQty as any) === '' ? null : Number(s.toQty), num(s.slabRate)]));
+  }
+
+  /** Did this meter's terms change in the dialog? */
+  lcAmendMeterChanged(m: LcAmendDialog['meters'][number]): boolean {
+    return num(m.rate) !== m.current.rate || num(m.freeQty) !== m.current.freeQty || num(m.minCharge) !== m.current.minCharge
+      || this.lcSlabsKey(m.slabs) !== this.lcSlabsKey(m.current.slabs);
+  }
+
+  lcConfirmAmend(): void {
+    const d = this.lcAmendDialog();
+    if (!d || d.saving) return;
+    if (!d.date) { this.lcToast.error('Enter the date the change applies from.'); return; }
+    if (!d.reason.trim()) { this.lcToast.error('Enter the reason for the change.'); return; }
+    const changes: LeaseAmendmentRequest['changes'] = [];
+    for (const r of d.rents) {
+      if (num(r.rent) < 0) { this.lcToast.error(`${r.label}: rent cannot be negative.`); return; }
+      if (num(r.rent) !== r.current) changes.push({ type: 'rent', leaseAssetId: r.leaseAssetId, rentAmount: num(r.rent) });
+    }
+    for (const m of d.meters) {
+      if (!this.lcAmendMeterChanged(m)) continue;
+      for (const [k, s] of m.slabs.entries()) {
+        if (s.fromQty === null || s.slabRate === null) { this.lcToast.error(`${m.label}, slab ${k + 1}: enter "from" and the rate.`); return; }
+        if ((s.toQty === null || (s.toQty as any) === '') && k < m.slabs.length - 1) { this.lcToast.error(`${m.label}: only the last slab can be open-ended.`); return; }
+      }
+      changes.push({
+        type: 'rate', leaseMeterId: m.leaseMeterId, rate: num(m.rate), freeQty: num(m.freeQty), minCharge: num(m.minCharge),
+        slabs: m.slabs.map(s => ({ fromQty: num(s.fromQty), toQty: s.toQty === null || (s.toQty as any) === '' ? null : Number(s.toQty), slabRate: num(s.slabRate) }))
+      });
+    }
+    if (!changes.length) { this.lcToast.error('Nothing changed: enter a new rent or new meter terms.'); return; }
+    this.lcPatchAmend({ saving: true });
+    this.lcApi.saveAmendment(d.contract.id, { effectiveFrom: toIso(d.date)!, reason: d.reason.trim(), changes }).subscribe({
+      next: res => {
+        this.lcAmendDialog.set(null);
+        this.lcToast.success(res.message || 'Change saved.');
+        this.lcExpanded.update(m => { const n = { ...m }; delete n[d.contract.id]; return n; });
+        this.lcLoadContracts();
+      },
+      error: err => { this.lcPatchAmend({ saving: false }); this.lcFail(err); }
+    });
+  }
+
+  lcCancelAmendment(contractId: number, a: LeaseAmendment): void {
+    if (!window.confirm(`Cancel the ${a.amendmentType} change from ${this.lcDate(a.effectiveFrom)}?`)) return;
+    this.lcApi.cancelAmendment(a.id).subscribe({
+      next: res => {
+        this.lcToast.success(res.message || 'Change cancelled.');
+        this.lcExpanded.update(m => { const n = { ...m }; delete n[contractId]; return n; });
+        this.lcToggleExpand(contractId);
+        this.lcLoadContracts();
+      },
+      error: err => this.lcFail(err)
+    });
+  }
+
+  /** One history line: "Rent 1,600 → 1,800" or "Rate 0.50 / 1000 free → 0.45 / 1200 free". */
+  lcAmendmentText(a: LeaseAmendment): string {
+    if (a.amendmentType === 'rent') return `Rent ${num(a.oldRent).toFixed(2)} → ${num(a.newRent).toFixed(2)}`;
+    const t = (x: LeaseAmendment['oldTerms']) => !x ? '-' : (x.slabs?.length
+      ? x.slabs.map(s => `${s.from_qty}–${s.to_qty ?? '∞'} @ ${s.slab_rate}`).join(', ')
+      : `@ ${x.rate}`) + (num(x.free_qty) ? `, ${x.free_qty} free` : '') + (num(x.min_charge) ? `, min ₹${x.min_charge}` : '');
+    return `Rate ${t(a.oldTerms)} → ${t(a.newTerms)}`;
+  }
+
+    // ── phase 6d: security deposit ────────────────────────────────────────────
+  lcCanDeposit(c: LeaseContractListItem): boolean {
+    return !['draft', 'cancelled'].includes(c.status);
+  }
+
+  lcOpenDeposit(c: LeaseContractListItem): void {
+    // a new deposit is usually received first; with money held, the next step is usually a refund
+    this.lcDepositDialog.set({
+      contract: c, entryType: num(c.depositBalance) > 0 ? 'refunded' : 'received', date: new Date(),
+      amount: num(c.depositBalance) > 0 ? num(c.depositBalance) : (num(c.securityDeposit) || null),
+      voucherNo: '', remarks: '', saving: false
+    });
+  }
+
+  lcPatchDeposit(patch: Partial<LcDepositDialog>): void {
+    this.lcDepositDialog.update(d => (d ? { ...d, ...patch } : d));
+  }
+
+  lcConfirmDeposit(): void {
+    const d = this.lcDepositDialog();
+    if (!d || d.saving) return;
+    if (num(d.amount) <= 0) { this.lcToast.error('Enter an amount above zero.'); return; }
+    if (d.entryType !== 'received' && num(d.amount) > num(d.contract.depositBalance)) {
+      this.lcToast.error(`Only ${num(d.contract.depositBalance).toFixed(2)} of the deposit is held.`); return;
+    }
+    if (d.entryType !== 'adjusted' && !d.voucherNo.trim()) {
+      this.lcToast.error(`Enter the ${d.entryType === 'received' ? 'Receipt' : 'Payment'} voucher no.`); return;
+    }
+    this.lcPatchDeposit({ saving: true });
+    this.lcApi.saveDeposit(d.contract.id, {
+      entryType: d.entryType, entryDate: toIso(d.date), amount: num(d.amount),
+      voucherNo: d.entryType === 'adjusted' ? null : d.voucherNo.trim(), remarks: d.remarks.trim() || null
+    }).subscribe({
+      next: res => {
+        this.lcDepositDialog.set(null);
+        this.lcToast.success(res.message || 'Deposit saved.');
+        this.lcExpanded.update(m => { const n = { ...m }; delete n[d.contract.id]; return n; });
+        this.lcLoadContracts();
+      },
+      error: err => { this.lcPatchDeposit({ saving: false }); this.lcFail(err); }
+    });
+  }
+
+  lcCancelDeposit(contractId: number, e: LeaseDepositEntry): void {
+    const what = `${this.lcDepositLabels[e.entryType].toLowerCase()} ₹${num(e.amount).toFixed(2)} of ${this.lcDate(e.entryDate)}`;
+    if (!window.confirm(`Cancel the deposit entry: ${what}?${e.entryType === 'adjusted' ? ' Its journal entry is reversed.' : ''}`)) return;
+    this.lcApi.cancelDeposit(e.id).subscribe({
+      next: res => {
+        this.lcToast.success(res.message || 'Entry cancelled.');
+        this.lcExpanded.update(m => { const n = { ...m }; delete n[contractId]; return n; });
+        this.lcToggleExpand(contractId);
+        this.lcLoadContracts();
+      },
+      error: err => this.lcFail(err)
+    });
+  }
+
   lcStatusClass(status: string): string {
     return ({ active: 'badge-success', on_lease: 'badge-success', draft: 'badge-info', planned: 'badge-info',
-      suspended: 'badge-warning', under_repair: 'badge-warning', expired: 'badge-warning' } as Record<string, string>)[status] ?? '';
+      suspended: 'badge-warning', under_repair: 'badge-warning', expired: 'badge-warning',
+      terminated: 'badge-danger', closed: 'badge-secondary',renewed: 'badge-secondary' } as Record<string, string>)[status] ?? '';
   }
 
   lcDate(v: string | null | undefined): string {
     const d = fromIso(v);
     return d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '-';
   }
+
+  toIsoDate(d: Date | null): string | null { return toIso(d); }
+    fromIsoDate(v: string | null | undefined): Date | null { return fromIso(v); }
 }

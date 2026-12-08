@@ -6,7 +6,7 @@ import {
   LeasableAsset, LeaseApiResponse, LeaseChargeItem, LeaseContract, LeaseContractListItem, LeaseContractRequest,
   LeaseBill, LeaseBillPreview, LeaseDueRow, LeaseGenerateRequest, LeaseGenerateResult,
   LeaseMovement, LeaseMovementRequest, LeaseReadingSheetRow, LeaseSettings, LeaseStatusAction, MeterReading,
-  MeterReadingInput, MeterType, MeterTypeRequest
+  MeterReadingInput, MeterType, MeterTypeRequest,LeaseRenewRequest,LeaseAmendment,LeaseAmendmentRequest,LeaseDepositRequest,LeaseDepositSummary
 } from './lease.models';
 
 /** HTTP access to api/inventory/lease (Lease & Meter Billing v2). Later phases add their calls here. */
@@ -74,8 +74,30 @@ export class LeaseService {
       : this.http.post<LeaseApiResponse<LeaseContract>>(this.url('contracts'), body, { headers: this.headers() });
   }
 
-  setContractStatus(id: number, action: LeaseStatusAction, extra?: { date?: string; reason?: string }): Observable<LeaseApiResponse<LeaseContract>> {
+  setContractStatus(id: number, action: LeaseStatusAction,
+                    extra?: { date?: string; reason?: string; charge?: number; endDate?: string }): Observable<LeaseApiResponse<LeaseContract>> {
     return this.http.post<LeaseApiResponse<LeaseContract>>(this.url(`contracts/${id}/status`), { action, ...(extra ?? {}) }, { headers: this.headers() });
+  }
+
+  renewContract(id: number, body: LeaseRenewRequest): Observable<LeaseApiResponse<LeaseContract>> {
+    return this.http.post<LeaseApiResponse<LeaseContract>>(this.url(`contracts/${id}/renew`), body, { headers: this.headers() });
+  }
+    // ── amendments (phase 6c) ─────────────────────────────────────────────────
+  saveAmendment(contractId: number, body: LeaseAmendmentRequest): Observable<LeaseApiResponse<LeaseAmendment[]>> {
+    return this.http.post<LeaseApiResponse<LeaseAmendment[]>>(this.url(`contracts/${contractId}/amendments`), body, { headers: this.headers() });
+  }
+
+  cancelAmendment(id: number): Observable<LeaseApiResponse<LeaseAmendment[]>> {
+    return this.http.post<LeaseApiResponse<LeaseAmendment[]>>(this.url(`amendments/${id}/cancel`), {}, { headers: this.headers() });
+  }
+
+    // ── security deposit (phase 6d) ───────────────────────────────────────────
+  saveDeposit(contractId: number, body: LeaseDepositRequest): Observable<LeaseApiResponse<LeaseDepositSummary>> {
+    return this.http.post<LeaseApiResponse<LeaseDepositSummary>>(this.url(`contracts/${contractId}/deposits`), body, { headers: this.headers() });
+  }
+
+  cancelDeposit(id: number): Observable<LeaseApiResponse<LeaseDepositSummary>> {
+    return this.http.post<LeaseApiResponse<LeaseDepositSummary>>(this.url(`deposits/${id}/cancel`), {}, { headers: this.headers() });
   }
 
   getLeasableAssets(contractId?: number | null): Observable<LeaseApiResponse<LeasableAsset[]>> {
