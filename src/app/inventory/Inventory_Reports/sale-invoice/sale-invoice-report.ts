@@ -153,7 +153,8 @@ export class SaleInvoiceReportComponent extends InventoryReportPageComponent imp
       date: inv['invoiceDate'] ?? null,
       docNo: String(inv['invoiceNo'] ?? ''),
       customer: String(inv['customer'] ?? ''),
-      customerLabel: String(inv['customerLabel'] ?? '') || String(inv['customer'] ?? ''),
+      // Dealer/Customer Name = name only (no "-GSTIN" / "-code" suffix from the SP's customerLabel).
+      customerLabel: String(inv['customer'] ?? '') || String(inv['customerLabel'] ?? ''),
       status: String(inv['status'] ?? ''),
       otherCharges: n(inv['otherCharges']),
       otherDeductions: n(inv['otherDeductions']),
@@ -175,7 +176,7 @@ export class SaleInvoiceReportComponent extends InventoryReportPageComponent imp
       date: r['returnDate'] ?? null,
       docNo: String(r['returnNo'] ?? ''),
       customer: String(r['customer'] ?? ''),
-      customerLabel: String(r['customerLabel'] ?? '') || String(r['customer'] ?? ''),
+      customerLabel: String(r['customer'] ?? '') || String(r['customerLabel'] ?? ''),
       status: String(r['status'] ?? ''),
       otherCharges: 0,
       otherDeductions: 0,
@@ -201,7 +202,7 @@ export class SaleInvoiceReportComponent extends InventoryReportPageComponent imp
       sign,
       invoiceDate: d.date,
       invoiceNo: d.docNo,
-      // customer = name only, for the Customer filter; customerLabel = "Name-GSTIN" as printed.
+      // customer = name only, for the Customer filter; customerLabel = name as printed (no GSTIN).
       customer: d.customer,
       customerLabel: d.customerLabel,
       status: d.status

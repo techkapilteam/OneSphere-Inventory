@@ -883,6 +883,15 @@ export class InventoryReportPageComponent implements OnInit {
       }));
     }
 
+    // GST Report (user 2026-12-09): "Total :" and "Grand Total :" lines at the end of
+    // PDF / Print / Excel (rows, not a new column), like the old GSTR1 PDF.
+    if (this.report().key === 'gstReport' && rows.length) {
+      this.gstTotalLines(columns, this.sortedRows()).forEach(line => {
+        groupRowIndexes.push(rows.length);
+        rows.push(line);
+      });
+    }
+
 
     const exportTitle = this.report().key === 'vendorDues' ? 'Vendor Dues List' : this.report().title;
 
@@ -894,6 +903,34 @@ export class InventoryReportPageComponent implements OnInit {
       periodText,
       fileName: exportTitle
     };
+  }
+
+  /** GST Report "Total :" and "Grand Total :" lines (see exportDocument), like the old
+   *  GSTR1 PDF (user 2026-12-09): Invoice Value, Taxable Value, CGST, SGST, IGST and
+   *  CESS summed, each under its own column. Cancel/Return has one "Total :" per Type
+   *  (Sale Invoice Cancel / Sales Return / ...), then "Grand Total :" for all rows; a
+   *  single-Type report has Total = Grand Total, as in the old report.
+   *  Previous (12-09 first cut): Total = Taxable..CESS only; Grand Total = Taxable+GST
+   *  as one figure under Invoice Value. Returns the lines; all are bold rows. */
+  protected gstTotalLines(columns: InventoryReportColumn[], data: InventoryReportRow[]): string[][] {
+    const amountKeys = ['invoiceValue', 'taxableValue', 'cgst', 'sgst', 'igst', 'cess'];
+    const money = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const line = (label: string, part: InventoryReportRow[]) => columns.map((column, index) => {
+      if (index === 0) return label;
+      return amountKeys.includes(column.key)
+        ? money(part.reduce((acc, row) => acc + this.numberValue(row[column.key]), 0))
+        : '';
+    });
+
+    const lines: string[][] = [];
+    const types = [...new Set(data.map(row => String(row['sectionLabel'] ?? '')))].filter(Boolean);
+    if (types.length > 1) {
+      types.forEach(type => lines.push(line(`Total : ${type}`, data.filter(row => String(row['sectionLabel'] ?? '') === type))));
+    } else {
+      lines.push(line('Total :', data));
+    }
+    lines.push(line('Grand Total :', data));
+    return lines;
   }
 
   // Dues List PDF / Excel / Print in the old formats:

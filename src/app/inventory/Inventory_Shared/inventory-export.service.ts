@@ -461,12 +461,15 @@ export class InventoryExportService {
       cell.border = thin;
     });
     }
-    rows.forEach(values => {
+    rows.forEach((values, rowIndex) => {
       // Previous: this.excelNumber(value) + numFmt '#,##0.00' / '0'.
       const row = ws.addRow(values.map((value, index) => numeric.has(index) ? this.excelCell(value).value : value));
+      // Group headers / subtotal / Total / Grand Total lines bold, like the PDF (2026-12-09).
+      const boldRow = (document.groupRowIndexes || []).includes(rowIndex);
       values.forEach((value, index) => {
         const cell = row.getCell(index + 1);
         cell.border = thin;
+        if (boldRow) cell.font = { bold: true };
         cell.alignment = { vertical: 'top', wrapText: true, horizontal: numeric.has(index) ? 'right' : (columns[index]?.trim() === '#' || /^s\.?\s*no\.?$/i.test(columns[index] || '') ? 'center' : 'left') };
         if (typeof cell.value === 'number') cell.numFmt = this.excelCell(value).numFmt || '0';
       });

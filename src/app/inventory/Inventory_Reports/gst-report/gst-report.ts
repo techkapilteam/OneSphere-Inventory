@@ -170,11 +170,13 @@ export class InventoryGstReportComponent extends InventoryReportPageComponent im
       return String(value ?? '');
     };
 
-    // Total row: "Total" then the footer-total columns (Taxable, CGST, SGST, IGST, CESS).
-    const totalRow = columns.map((column, index) => {
-      if (index === 0) return 'Total';
-      return column.total ? amount(rows.reduce((acc, row) => acc + n(row[column.key]), 0)) : '';
-    });
+    // Previous: one totalRow ("Total" + Taxable, CGST, SGST, IGST, CESS).
+    // User 2026-12-09: "Total" and "Grand Total" lines at the end, same as SI / PI
+    // (Grand Total = Taxable + CGST + SGST + IGST + CESS under Document Value).
+    const bodyRows = rows.map(row => columns.map(column => cell(row, column)));
+    const totalLines = this.gstTotalLines(columns, rows);
+    const totalIndexes = totalLines.map((_, index) => bodyRows.length + index);
+    bodyRows.push(...totalLines);
 
     const pdfColumnWidths: Record<number, number> = {};
     columns.forEach((column, index) => {
@@ -194,8 +196,9 @@ export class InventoryGstReportComponent extends InventoryReportPageComponent im
       // header height cut two-line headings ("Document Number", "Taxable Value").
       // Now the normal blue heading, like Sale Invoice / Purchase Invoice in this
       // report: the header row grows to fit, two-word headings wrap at the space.
-      rows: rows.map(row => columns.map(column => cell(row, column))),
-      totalRow,
+      // Previous: rows: rows.map(row => columns.map(column => cell(row, column))), totalRow,
+      rows: bodyRows,
+      groupRowIndexes: totalIndexes,
       periodText: from && to ? `Between: ${day(from)} And ${day(to)}` : '',
       orientation: 'landscape',
       pdfHeadFontSize: 8,
