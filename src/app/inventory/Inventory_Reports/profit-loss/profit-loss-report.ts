@@ -138,7 +138,8 @@ export class ProfitLossReportComponent {
   // generate(): void {
   generate(): void {
     debugger;
-    const to = this.isAsOn ? this.fromDate() : this.toDate();
+    // As On Date = the To Date box (previous: this.isAsOn ? this.fromDate() : this.toDate()).
+    const to = this.toDate();
     const from = this.isAsOn ? this.financialYearStart(to) : this.fromDate();
     if (from > to) {
       this.errorMessage.set('From Date cannot be after To Date.');

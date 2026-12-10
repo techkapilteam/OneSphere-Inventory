@@ -11,28 +11,30 @@
               <span class="font-bold"> As On Date</span>
             </label>
           </div>
+          <!-- As On Date: From Date is hidden and the To Date box is the As On date.
+               Previous: From Date box became "As On Date" and To Date was hidden. -->
+          @if (!isAsOn) {
           <div class="inventory-report-filter inventory-report-filter--date inventory-report-filter--date-single">
-            <label title="From Date"><i class="pi pi-calendar-plus"></i> {{ isAsOn ? 'As On Date' : 'From Date' }}</label>
+            <label title="From Date"><i class="pi pi-calendar-plus"></i> From Date</label>
             <div class="inventory-date-wrap">
               <p-datepicker [ngModel]="fromDate()" (ngModelChange)="setFromDate($event)"
-                [ngModelOptions]="{ standalone: true }" [maxDate]="isAsOn ? todayDate : toDate()" dateFormat="dd-M-yy"
+                [ngModelOptions]="{ standalone: true }" [maxDate]="toDate()" dateFormat="dd-M-yy"
                 placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body" styleClass="w-100"
                 inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
               <i class="pi pi-calendar inventory-date-icon"></i>
             </div>
           </div>
-          @if (!isAsOn) {
+          }
           <div class="inventory-report-filter inventory-report-filter--date inventory-report-filter--date-single">
-            <label title="To Date"><i class="pi pi-calendar-minus"></i> To Date</label>
+            <label title="To Date"><i class="pi pi-calendar-minus"></i> {{ isAsOn ? 'As On Date' : 'To Date' }}</label>
             <div class="inventory-date-wrap">
               <p-datepicker [ngModel]="toDate()" (ngModelChange)="setToDate($event)"
-                [ngModelOptions]="{ standalone: true }" [minDate]="fromDate()" [maxDate]="todayDate"
+                [ngModelOptions]="{ standalone: true }" [minDate]="isAsOn ? null : fromDate()" [maxDate]="todayDate"
                 dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body"
                 styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
               <i class="pi pi-calendar inventory-date-icon"></i>
             </div>
           </div>
-          }
 
           <div class="inventory-report-filter pl-actions">
             <label class="pl-actions-spacer" aria-hidden="true">&nbsp;</label>

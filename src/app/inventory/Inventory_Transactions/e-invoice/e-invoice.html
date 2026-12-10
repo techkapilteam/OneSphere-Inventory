@@ -72,9 +72,14 @@
             }
           </p>
         </div>
-        <div class="einv-search">
-          <input class="erp-input" type="text" placeholder="Search invoice no, client, GSTIN, ACK no"
-            [ngModel]="searchText()" (ngModelChange)="onSearchChange($event)" />
+        <div class="einv-toolbar">
+          <div class="einv-search">
+            <input class="erp-input" type="text" placeholder="Search invoice no, client, GSTIN, ACK no"
+              [ngModel]="searchText()" (ngModelChange)="onSearchChange($event)" />
+          </div>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Print" [disabled]="!filteredRows().length" (click)="printReport()"><i class="pi pi-print"></i></button>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Export PDF" [disabled]="!filteredRows().length" (click)="exportPdf()"><i class="pi pi-file-pdf"></i></button>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Export Excel" [disabled]="!filteredRows().length" (click)="exportExcel()"><i class="pi pi-file-excel"></i></button>
         </div>
       </div>
 
@@ -100,12 +105,11 @@
                 <th>ACK Date</th>
               }
               <th>Invoice Type</th>
-              <th>Status</th>
             </tr>
           </thead>
           <tbody>
             @if (loading()) {
-              <tr><td [attr.colspan]="isNew() ? 7 : 9" class="text-center einv-empty">
+              <tr><td [attr.colspan]="isNew() ? 6 : 8" class="text-center einv-empty">
                 <i class="pi pi-spin pi-spinner"></i> Loading…
               </td></tr>
             } @else {
@@ -145,16 +149,10 @@
                     <td>{{ formatDate(row.ack_date) }}</td>
                   }
                   <td>{{ row.supply_type }}</td>
-                  <td>
-                    <span [class]="statusClass(row)">{{ statusLabel(row) }}</span>
-                    @if (row.error_message) {
-                      <div class="einv-subtext text-danger">{{ row.error_message }}</div>
-                    }
-                  </td>
                 </tr>
               } @empty {
                 <tr>
-                  <td [attr.colspan]="isNew() ? 7 : 9" class="text-center einv-empty">
+                  <td [attr.colspan]="isNew() ? 6 : 8" class="text-center einv-empty">
                     @if (!loaded()) {
                       Select the e-invoice type and date range, then click Show.
                     } @else if (isNew()) {

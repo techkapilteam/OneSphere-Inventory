@@ -6,6 +6,7 @@ import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
 import { EInvoiceRow, InventoryTransactionsService } from '../../Inventory_Shared/inventory-transactions.service';
 import { attachInventorySaveToast } from '../../Inventory_Shared/inventory-save-toast/inventory-save-toast.component';
+import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
 import { InventoryEInvoicePrintComponent } from './e-invoice-print';
 
 type EInvoiceType = 'New' | 'Old';
@@ -32,6 +33,7 @@ type EInvoiceType = 'New' | 'Old';
 export class InventoryEInvoiceComponent {
   private readonly transactions = inject(InventoryTransactionsService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly exportService = inject(InventoryExportService);
 
   readonly typeOptions = [
     { label: 'New (Pending)', value: 'New' as EInvoiceType },
@@ -275,6 +277,56 @@ export class InventoryEInvoiceComponent {
 
   closeView(): void {
     this.viewRow.set(null);
+  }
+
+  // ── Export (PDF / Print / Excel) ───────────────────────────────────────────
+  // Exports every row matching the search (all pages), not just the current page.
+
+  exportPdf(): void {
+    const doc = this.exportDocument();
+    if (doc) this.exportService.pdf(doc, 'Pdf');
+  }
+
+  printReport(): void {
+    const doc = this.exportDocument();
+    if (doc) this.exportService.pdf(doc, 'Print');
+  }
+
+  exportExcel(): void {
+    const doc = this.exportDocument();
+    if (doc) this.exportService.excel(doc);
+  }
+
+  private exportDocument(): InventoryExportDocument | null {
+    const list = this.filteredRows();
+    if (!list.length) return null;
+    const isNew = this.isNew();
+    const amount = (v: number | null | undefined) =>
+      Number(v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rows = list.map((r, i) => [
+      String(i + 1),
+      this.formatDate(r.invoice_date),
+      r.customer_name || '-',
+      r.customer_gstin || '',
+      r.invoice_no || '',
+      amount(r.total_amount),
+      ...(isNew ? [] : [r.ack_no || '-', this.formatDate(r.ack_date)]),
+      r.supply_type || ''
+    ]);
+    const total = list.reduce((sum, r) => sum + Number(r.total_amount ?? 0), 0);
+    const from = this.fromDate();
+    const to = this.toDate();
+    const title = isNew ? 'E-Invoice - Pending Invoices' : 'E-Invoice - Generated E-Invoices';
+    return {
+      title,
+      columns: ['S.No', 'Invoice Date', 'Client Name', 'GSTIN', 'Invoice No', 'Amount',
+        ...(isNew ? [] : ['ACK No', 'ACK Date']), 'Invoice Type'],
+      rows,
+      totalRow: ['', '', '', '', 'Total', amount(total), ...(isNew ? [] : ['', '']), ''],
+      periodText: from && to ? `From ${this.formatDate(from.toISOString())} To ${this.formatDate(to.toISOString())}` : '',
+      orientation: isNew ? 'portrait' : 'landscape',
+      fileName: isNew ? 'E-Invoice Pending' : 'E-Invoice Generated'
+    };
   }
 
   // ── Paging ─────────────────────────────────────────────────────────────────
