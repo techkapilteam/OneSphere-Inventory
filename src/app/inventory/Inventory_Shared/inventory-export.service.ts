@@ -103,6 +103,10 @@ export interface InventoryExportDocument {
   /** PDF only: grouped tax-grid headings containing '%' (e.g. "Rate %") stay on
    *  one line, the font shrinking just enough to fit (Sales Invoice). */
   pdfOneLinePercentHead?: boolean;
+  /** PDF only, tax grid: every body cell except S.No / Product Description
+   *  (Rate, Amount, Taxable Value, CGST/SGST Amount, TOTAL ...) stays on ONE
+   *  line, the font shrinking just enough to fit (Sales Invoice, 2026-12-11). */
+  pdfOneLineAmounts?: boolean;
   /** PDF only, tax grid (columnGroups): these headings stay on one line, the
    *  font shrinking just enough to fit (Purchase Invoice: Other Charges /
    *  Other Deductions / Total Amount). */
@@ -1071,6 +1075,94 @@ export class InventoryExportService {
       columnStyles[index] = { ...columnStyles[index], halign: 'center' };
     });
 
+    // pdfOneLineAmounts (Sales Invoice, 2026-12-11): previous version shrank each
+    // amount on its own to fit its column, so big amounts (16,78,485.30,
+    // 1,51,063.68) printed tiny next to normal ones. Now the amount columns are
+    // widened up front so every amount fits at the normal grid font; only when
+    // the page is truly too narrow do ALL amounts drop to one common smaller
+    // size, and the Total row likewise uses one common size.
+    const oneLineAmountCols = new Set<number>();
+    let lineAmountFontSize = 0;
+    let totalRowFontSize = 0;
+    if (taxGrid && document.pdfOneLineAmounts) {
+      const basePt = (document.pdfBodyFontSize || 7.5) * gs;
+      const totalPt = 9.5 * gs;
+      const pad = 1.6 * gs + 0.4;
+      const groupIdx = document.groupRowIndexes || [];
+      const lineRows = document.rows.filter((_, i) => !groupIdx.includes(i));
+      const clean = (v: any) => String(v ?? '').replace(/₹/g, '').trim();
+      const textWidth: Record<number, number> = {};
+      const totalWidth: Record<number, number> = {};
+      document.columns.forEach((_, i) => {
+        if (i <= 1) return;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(basePt);
+        const w = Math.max(0, ...lineRows.map(r => doc.getTextWidth(clean(r[i]))));
+        if (w > 0) { textWidth[i] = w; oneLineAmountCols.add(i); }
+      });
+      if (document.totalRow) {
+        const span = this.totalRowSpan(document.totalRow, document.columns.length);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(totalPt);
+        document.columns.forEach((_, i) => {
+          if (i >= span && clean(document.totalRow![i])) totalWidth[i] = doc.getTextWidth(clean(document.totalRow![i]));
+        });
+      }
+      // Heading words must fit too (e.g. "Disc.", "Amount"), bold head font.
+      // "Rate %" headings shrink themselves (pdfOneLinePercentHead), so they
+      // only keep their own minCellWidth.
+      const headPt = (document.pdfHeadFontSize || 8) * gs;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(headPt);
+      const headMin: Record<number, number> = {};
+      document.columns.forEach((header, i) => {
+        if (i <= 1 || (document.pdfOneLinePercentHead && /%/.test(header))) return;
+        const words = String(header || '').split(/\s+/).filter(Boolean);
+        headMin[i] = words.length ? Math.max(...words.map(word => doc.getTextWidth(word))) + pad : 0;
+      });
+      doc.setFont('helvetica', 'normal');
+      // Previous (2026-12-11 first try): amount columns only got minCellWidth,
+      // and % / heading widths weren't counted, so the grid came out wider
+      // than the page and ran past the right border. Now EVERY column gets a
+      // fixed width and Product Description takes exactly what is left, so
+      // the grid always ends on the right margin.
+      const available = doc.internal.pageSize.getWidth() - L_MARGIN - R_MARGIN - 0.5;
+      const productMin = 28;
+      const colWidth = (i: number, f: number) => Math.max(
+        columnStyles[i]?.cellWidth || 0,
+        columnStyles[i]?.minCellWidth || 0,
+        headMin[i] || 0,
+        textWidth[i] ? textWidth[i] * f + pad : 0);
+      const othersWidth = (f: number) => document.columns.reduce((sum, _, i) =>
+        sum + (i === 1 ? 0 : i === 0 ? (columnStyles[0]?.cellWidth || 12) : colWidth(i, f)), 0);
+      // Largest common scale (≤ 1) at which Product Description keeps ≥ 28mm.
+      let f = 1;
+      if (available - othersWidth(1) < productMin) {
+        let lo = 0.6, hi = 1;
+        for (let k = 0; k < 20; k++) {
+          const mid = (lo + hi) / 2;
+          if (available - othersWidth(mid) >= productMin) lo = mid; else hi = mid;
+        }
+        f = lo;
+      }
+      lineAmountFontSize = basePt * f;
+      document.columns.forEach((_, i) => {
+        if (i === 1) return;
+        const { minCellWidth, ...st } = columnStyles[i] || {};
+        columnStyles[i] = { ...st, cellWidth: i === 0 ? (st.cellWidth || 12) : colWidth(i, f) };
+      });
+      const { minCellWidth: _productMin, ...productStyle } = columnStyles[1] || {};
+      columnStyles[1] = { ...productStyle, cellWidth: Math.max(10, available - othersWidth(f)) };
+      // Total row: one size for every amount, the biggest (≤ 9.5pt) at which
+      // the widest-needing total still fits its column.
+      totalRowFontSize = totalPt;
+      Object.entries(totalWidth).forEach(([key, w]) => {
+        const i = +key;
+        const room = colWidth(i, f) - pad;
+        if (w > room && w > 0) totalRowFontSize = Math.min(totalRowFontSize, totalPt * room / w);
+      });
+    }
+
     autoTable(doc, {
       // Previous: head: [document.columns],
       head: taxGrid ? this.pdfGroupedHead(document.columns, document.columnGroups!) : [document.columns],
@@ -1108,6 +1200,27 @@ export class InventoryExportService {
             return [value];
           };
         }
+        // Previous: line amounts wrapped like "1,11,899.0" / "2" and "16,78,48" /
+        // "5.30" in narrow columns. Now each line amount stays on ONE line, the
+        // font shrinking only as much as needed (Sales Invoice, 2026-12-11).
+        // The Total row has its own rule below.
+        if (taxGrid && document.pdfOneLineAmounts && data.section === 'body' && data.cell.colSpan === 1
+          && data.column.index > 1 && !(document.groupRowIndexes || []).includes(data.row.index)
+          && !(document.totalRow && data.row.index === bodyRows.length - 1)) {
+          const cell = data.cell;
+          // Same font for every line amount (columns pre-sized above).
+          if (lineAmountFontSize && oneLineAmountCols.has(data.column.index)) cell.styles.fontSize = lineAmountFontSize;
+          // Safety net only: shrink if a value still doesn't fit.
+          cell.styles.overflow = (text: string | string[], space: number) => {
+            const value = (Array.isArray(text) ? text : [String(text ?? '')]).join(' ').trim();
+            const width = doc.getTextWidth(value);
+            if (width > space && width > 0) {
+              cell.styles.fontSize = cell.styles.fontSize * space / width;
+              doc.setFontSize(cell.styles.fontSize);
+            }
+            return [value];
+          };
+        }
         // Bold and the same 9pt as the header labels (e.g. "Cheque Date :").
         // Previous: if (document.boldRows && data.section === 'body') data.cell.styles.fontStyle = 'bold';
         if (document.boldRows && data.section === 'body') {
@@ -1124,6 +1237,8 @@ export class InventoryExportService {
           // Previous: data.cell.styles.fontSize = 8.5 * gs;
           // Tax-invoice grids (SI/SR/PI/PR) print the Total row bigger.
           data.cell.styles.fontSize = (taxGrid ? 9.5 : 8.5) * gs;
+          // pdfOneLineAmounts: one common size for all Total-row amounts.
+          if (totalRowFontSize && data.cell.colSpan === 1) data.cell.styles.fontSize = totalRowFontSize;
           // Previous: amounts wrapped like "5,16,750.0" / "0" in narrow columns.
           // Now each Total-row amount stays on ONE line; its font shrinks only
           // as much as needed to fit the column width (2026-11-20).
