@@ -1,0 +1,25 @@
+/* Lease Billing. The shared inventory styles do the layout; only screen specifics here. */
+
+.lb-selected > td {
+  background: var(--erp-row-selected-bg, rgba(59, 130, 246, 0.08));
+}
+
+.lb-info > td {
+  color: var(--erp-text-muted, #6b7280);
+  font-style: italic;
+}
+
+.lb-released > td {
+  opacity: 0.55;
+}
+
+.lb-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.inventory-field-hint {
+  display: block;
+}

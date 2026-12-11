@@ -1,0 +1,91 @@
+.pl-type-filter {
+  min-width: 220px;
+}
+
+.pl-actions {
+  display: flex;
+  flex-direction: column;
+
+  .pl-actions-spacer {
+    visibility: hidden;
+  }
+
+  .pl-actions-buttons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+  }
+}
+
+.pl-unmapped {
+  margin-bottom: 8px;
+  display: block;
+}
+
+// Grid look = the other Inventory reports (inventory-report-page): light header,
+// slate text, normal row spacing, light blue group rows, Grand-Total style totals.
+// Shared styles: styles.scss (.inventory-page .erp-table.compact, .inventory-report-group-row,
+// .inventory-report-table--generic tfoot). The PDF / Print keep the old Crystal layout.
+// Previous (Crystal-print look on screen): dark blue #0b4093 header with white text,
+// nowrap 3px 8px cells, black ruled subtotal / total lines, blue split line between sides,
+// company / title / period heading above the grid.
+.pl-table {
+  // Label columns: wider than the shared first-column width (88px).
+  th.pl-head-label,
+  td.pl-label {
+    text-align: left;
+    min-width: 200px;
+    width: auto;
+  }
+
+  // Amounts stay on one line.
+  th.pl-num,
+  td.pl-num {
+    text-align: right;
+    min-width: 96px;
+    white-space: nowrap;
+  }
+
+  // Between the two sides (Expenses | Income, Liabilities | Assets): same light line as the grid.
+  .pl-side-split {
+    border-left: 1px solid #dbe8f9;
+  }
+
+  // Group heading = the shared group row (e.g. "Dell Desktop").
+  td.pl-group {
+    background: #eef6ff;
+    color: var(--clr-p1, #0c4a6e);
+    font-weight: 600;
+  }
+
+  td.pl-subgroup {
+    color: #64748b;
+    font-weight: 600;
+    padding-left: 16px;
+  }
+
+  td.pl-subtotal {
+    color: #0f172a;
+    font-weight: 600;
+    border-top: 1px solid #dbe8f9;
+  }
+
+  td.pl-percent {
+    color: #64748b;
+  }
+
+  td.pl-bold {
+    color: #0f172a;
+    font-weight: 600;
+  }
+
+  // TOTAL rows = the shared Grand Total row.
+  td.pl-total {
+    background: #f8fafc;
+    color: #0f172a;
+    font-weight: 700;
+    border-top: 1px solid #dbe8f9;
+    vertical-align: middle;
+  }
+}

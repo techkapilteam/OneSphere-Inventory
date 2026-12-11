@@ -1,0 +1,173 @@
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable } from 'rxjs';
+import { currentAccessToken } from '../../../core/host/host-bridge';
+import {
+  LeasableAsset, LeaseApiResponse, LeaseChargeItem, LeaseContract, LeaseContractListItem, LeaseContractRequest,
+  LeaseBill, LeaseBillPreview, LeaseDueRow, LeaseGenerateRequest, LeaseGenerateResult,
+  LeaseMovement, LeaseMovementRequest, LeaseReadingSheetRow, LeaseSettings, LeaseStatusAction, MeterReading,
+  MeterReadingInput, MeterType, MeterTypeRequest,LeaseRenewRequest,LeaseAmendment,LeaseAmendmentRequest,LeaseDepositRequest,LeaseDepositSummary
+} from './lease.models';
+
+/** HTTP access to api/inventory/lease (Lease & Meter Billing v2). Later phases add their calls here. */
+@Injectable({ providedIn: 'root' })
+export class LeaseService {
+  private readonly http = inject(HttpClient);
+
+  private url(path: string): string {
+    return `${sessionStorage.getItem('apiURL') || ''}/inventory/lease/${path}`;
+  }
+
+  private headers(): HttpHeaders {
+    return new HttpHeaders({ Authorization: `Bearer ${currentAccessToken()}` });
+  }
+
+  private params(query?: Record<string, string | number | boolean | null | undefined>): HttpParams {
+    let p = new HttpParams();
+    for (const [k, v] of Object.entries(query ?? {})) {
+      if (v !== null && v !== undefined && v !== '') p = p.set(k, String(v));
+    }
+    return p;
+  }
+
+  /** A readable message from a failed call: API { message }, or the first validation error. */
+  static errorMessage(err: any): string {
+    const body = err?.error;
+    if (body?.message) return body.message;
+    const errors = body?.errors as Record<string, string[]> | undefined;
+    const first = errors ? Object.values(errors).flat()[0] : null;
+    return first || err?.message || 'Request failed.';
+  }
+
+  // ── settings ──────────────────────────────────────────────────────────────
+  getSettings(): Observable<LeaseApiResponse<LeaseSettings>> {
+    return this.http.get<LeaseApiResponse<LeaseSettings>>(this.url('settings'), { headers: this.headers() });
+  }
+
+  saveSettings(settings: Partial<LeaseSettings>): Observable<LeaseApiResponse<LeaseSettings>> {
+    return this.http.put<LeaseApiResponse<LeaseSettings>>(this.url('settings'), settings, { headers: this.headers() });
+  }
+
+  // ── meter types ───────────────────────────────────────────────────────────
+  getMeterTypes(status?: 'active' | 'inactive'): Observable<LeaseApiResponse<MeterType[]>> {
+    return this.http.get<LeaseApiResponse<MeterType[]>>(this.url('meter-types'), { headers: this.headers(), params: this.params({ status }) });
+  }
+
+  saveMeterType(body: MeterTypeRequest, id?: number | null): Observable<LeaseApiResponse<MeterType>> {
+    return id
+      ? this.http.put<LeaseApiResponse<MeterType>>(this.url(`meter-types/${id}`), body, { headers: this.headers() })
+      : this.http.post<LeaseApiResponse<MeterType>>(this.url('meter-types'), body, { headers: this.headers() });
+  }
+
+  // ── contracts (phase 2) ───────────────────────────────────────────────────
+  getContracts(query?: { status?: string; customerId?: number; search?: string }): Observable<LeaseApiResponse<LeaseContractListItem[]>> {
+    return this.http.get<LeaseApiResponse<LeaseContractListItem[]>>(this.url('contracts'), { headers: this.headers(), params: this.params(query) });
+  }
+
+  getContract(id: number): Observable<LeaseApiResponse<LeaseContract>> {
+    return this.http.get<LeaseApiResponse<LeaseContract>>(this.url(`contracts/${id}`), { headers: this.headers() });
+  }
+
+  saveContract(body: LeaseContractRequest, id?: number | null): Observable<LeaseApiResponse<LeaseContract>> {
+    return id
+      ? this.http.put<LeaseApiResponse<LeaseContract>>(this.url(`contracts/${id}`), body, { headers: this.headers() })
+      : this.http.post<LeaseApiResponse<LeaseContract>>(this.url('contracts'), body, { headers: this.headers() });
+  }
+
+  setContractStatus(id: number, action: LeaseStatusAction,
+                    extra?: { date?: string; reason?: string; charge?: number; endDate?: string }): Observable<LeaseApiResponse<LeaseContract>> {
+    return this.http.post<LeaseApiResponse<LeaseContract>>(this.url(`contracts/${id}/status`), { action, ...(extra ?? {}) }, { headers: this.headers() });
+  }
+
+  renewContract(id: number, body: LeaseRenewRequest): Observable<LeaseApiResponse<LeaseContract>> {
+    return this.http.post<LeaseApiResponse<LeaseContract>>(this.url(`contracts/${id}/renew`), body, { headers: this.headers() });
+  }
+    // ── amendments (phase 6c) ─────────────────────────────────────────────────
+  saveAmendment(contractId: number, body: LeaseAmendmentRequest): Observable<LeaseApiResponse<LeaseAmendment[]>> {
+    return this.http.post<LeaseApiResponse<LeaseAmendment[]>>(this.url(`contracts/${contractId}/amendments`), body, { headers: this.headers() });
+  }
+
+  cancelAmendment(id: number): Observable<LeaseApiResponse<LeaseAmendment[]>> {
+    return this.http.post<LeaseApiResponse<LeaseAmendment[]>>(this.url(`amendments/${id}/cancel`), {}, { headers: this.headers() });
+  }
+
+    // ── security deposit (phase 6d) ───────────────────────────────────────────
+  saveDeposit(contractId: number, body: LeaseDepositRequest): Observable<LeaseApiResponse<LeaseDepositSummary>> {
+    return this.http.post<LeaseApiResponse<LeaseDepositSummary>>(this.url(`contracts/${contractId}/deposits`), body, { headers: this.headers() });
+  }
+
+  cancelDeposit(id: number): Observable<LeaseApiResponse<LeaseDepositSummary>> {
+    return this.http.post<LeaseApiResponse<LeaseDepositSummary>>(this.url(`deposits/${id}/cancel`), {}, { headers: this.headers() });
+  }
+
+  getLeasableAssets(contractId?: number | null): Observable<LeaseApiResponse<LeasableAsset[]>> {
+    return this.http.get<LeaseApiResponse<LeasableAsset[]>>(this.url('assets/leasable'), { headers: this.headers(), params: this.params({ contractId }) });
+  }
+
+  getChargeItems(): Observable<LeaseApiResponse<LeaseChargeItem[]>> {
+    return this.http.get<LeaseApiResponse<LeaseChargeItem[]>>(this.url('charge-items'), { headers: this.headers() });
+  }
+
+  // ── handover / return (phase 3) ───────────────────────────────────────────
+  getMovements(contractId?: number | null): Observable<LeaseApiResponse<LeaseMovement[]>> {
+    return this.http.get<LeaseApiResponse<LeaseMovement[]>>(this.url('movements'), { headers: this.headers(), params: this.params({ contractId }) });
+  }
+
+  getMovement(id: number): Observable<LeaseApiResponse<LeaseMovement>> {
+    return this.http.get<LeaseApiResponse<LeaseMovement>>(this.url(`movements/${id}`), { headers: this.headers() });
+  }
+
+  saveMovement(body: LeaseMovementRequest): Observable<LeaseApiResponse<LeaseMovement>> {
+    return this.http.post<LeaseApiResponse<LeaseMovement>>(this.url('movements'), body, { headers: this.headers() });
+  }
+
+  cancelMovement(id: number): Observable<LeaseApiResponse<LeaseMovement>> {
+    return this.http.post<LeaseApiResponse<LeaseMovement>>(this.url(`movements/${id}/cancel`), {}, { headers: this.headers() });
+  }
+
+  // ── meter readings (phase 4) ──────────────────────────────────────────────
+  getReadingSheet(contractId: number): Observable<LeaseApiResponse<LeaseReadingSheetRow[]>> {
+    return this.http.get<LeaseApiResponse<LeaseReadingSheetRow[]>>(this.url(`contracts/${contractId}/reading-sheet`), { headers: this.headers() });
+  }
+
+  getReadings(query: { contractId?: number; leaseMeterId?: number; status?: string; from?: string; to?: string }): Observable<LeaseApiResponse<MeterReading[]>> {
+    return this.http.get<LeaseApiResponse<MeterReading[]>>(this.url('readings'), { headers: this.headers(), params: this.params(query) });
+  }
+
+  saveReadings(readingDate: string | null, readings: MeterReadingInput[]): Observable<LeaseApiResponse<MeterReading[]>> {
+    return this.http.post<LeaseApiResponse<MeterReading[]>>(this.url('readings'), { readingDate, readings }, { headers: this.headers() });
+  }
+
+  verifyReadings(ids: number[]): Observable<LeaseApiResponse<{ verified: number; requested: number }>> {
+    return this.http.post<LeaseApiResponse<{ verified: number; requested: number }>>(this.url('readings/verify'), { ids }, { headers: this.headers() });
+  }
+
+  voidReading(id: number): Observable<LeaseApiResponse<MeterReading>> {
+    return this.http.post<LeaseApiResponse<MeterReading>>(this.url(`readings/${id}/void`), {}, { headers: this.headers() });
+  }
+
+  // ── billing (phase 5) ─────────────────────────────────────────────────────
+  getDue(customerId?: number | null): Observable<LeaseApiResponse<LeaseDueRow[]>> {
+    return this.http.get<LeaseApiResponse<LeaseDueRow[]>>(this.url('billing/due'), { headers: this.headers(), params: this.params({ customerId }) });
+  }
+
+  previewBill(contractId: number, periodTo?: string | null): Observable<LeaseApiResponse<LeaseBillPreview>> {
+    return this.http.get<LeaseApiResponse<LeaseBillPreview>>(this.url('billing/preview'), { headers: this.headers(), params: this.params({ contractId, periodTo }) });
+  }
+
+  generateBills(body: LeaseGenerateRequest): Observable<LeaseApiResponse<LeaseGenerateResult[]>> {
+    return this.http.post<LeaseApiResponse<LeaseGenerateResult[]>>(this.url('billing/generate'), body, { headers: this.headers() });
+  }
+
+  getBills(query?: { contractId?: number; customerId?: number }): Observable<LeaseApiResponse<LeaseBill[]>> {
+    return this.http.get<LeaseApiResponse<LeaseBill[]>>(this.url('bills'), { headers: this.headers(), params: this.params(query) });
+  }
+
+  releaseBill(id: number): Observable<LeaseApiResponse<unknown>> {
+    return this.http.post<LeaseApiResponse<unknown>>(this.url(`bills/${id}/release`), {}, { headers: this.headers() });
+  }
+
+  cancelBillInvoice(id: number): Observable<LeaseApiResponse<unknown>> {
+    return this.http.post<LeaseApiResponse<unknown>>(this.url(`bills/${id}/cancel-invoice`), {}, { headers: this.headers() });
+  }
+}
