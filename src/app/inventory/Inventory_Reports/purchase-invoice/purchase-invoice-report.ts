@@ -257,6 +257,8 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
     const rows: string[][] = [];
     const groupRowIndexes: number[] = [];
     const width = 16;
+    // Total Amount of each section, for the net Grand Total below.
+    const sectionTotals: Record<string, number> = {};
     for (const [section, sectionLines] of sections) {
       if (!sectionLines.length) continue;
 
@@ -294,19 +296,25 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
         t.total += n(l['totalAmount']);
       }
 
+      sectionTotals[section] = t.total;
       groupRowIndexes.push(rows.length);
       rows.push(['Total', '', '', '', '', '', this.amt(t.amount), '', this.amt(t.cgst), '', this.amt(t.sgst), '', this.amt(t.igst),
         this.amt(t.otherCharges, true), this.amt(t.otherDeductions, true), this.amt(t.total)]);
     }
 
     const tax = this.taxSummary();
+    // 2026-12-11 (user): Grand Total is NET - purchase returns (and cancels) deducted, same as
+    // the NET PURCHASE columns of the tax summary. Total Amount = PURCHASE section Total
+    // minus PURCHASE RETURN section Total (cancelled PIs are already outside PURCHASE).
+    // Previous: g = gross purchase / purchaseCgst / purchaseSgst / purchaseIgst, no Total Amount.
     const g = { purchase: 0, cgst: 0, sgst: 0, igst: 0 };
     for (const r of tax) {
-      g.purchase += n(r.purchase);
-      g.cgst += n(r.purchaseCgst);
-      g.sgst += n(r.purchaseSgst);
-      g.igst += n(r.purchaseIgst);
+      g.purchase += n(r.net);
+      g.cgst += n(r.netCgst);
+      g.sgst += n(r.netSgst);
+      g.igst += n(r.netIgst);
     }
+    const grandTotalAmount = n(sectionTotals['PURCHASE']) - n(sectionTotals['PURCHASE RETURN']);
 
     const from = this.filterDateValue('fromDate');
     const to = this.filterDateValue('toDate');
@@ -340,12 +348,20 @@ export class PurchaseInvoiceReportComponent extends InventoryReportPageComponent
             this.amt(r.cancel), this.amt(r.cancelCgst), this.amt(r.cancelSgst), this.amt(r.cancelIgst),
             this.amt(r.returns), this.amt(r.returnCgst), this.amt(r.returnSgst), this.amt(r.returnIgst),
             this.amt(r.net), this.amt(r.netCgst), this.amt(r.netSgst), this.amt(r.netIgst)
-          ])
+          ]),
+          // 2026-12-11 (user, after rate-row explanation): TOTAL row under the rate rows so the
+          // PURCHASE / CANCELS / RETURNS totals equal the main grid's section Totals
+          // (e.g. 1,04,04,463.86). Previous: no total row.
+          totalRow: ['TOTAL', '', '', ...(['purchase', 'purchaseCgst', 'purchaseSgst', 'purchaseIgst',
+            'cancel', 'cancelCgst', 'cancelSgst', 'cancelIgst',
+            'returns', 'returnCgst', 'returnSgst', 'returnIgst',
+            'net', 'netCgst', 'netSgst', 'netIgst'] as const)
+            .map(k => this.amt(tax.reduce((sum, r) => sum + n((r as any)[k]), 0)))]
         },
         {
-          columns: ['', 'PURCHASE', 'CGST', 'SGST', 'IGST'],
-          rows: [['GRAND TOTAL :', this.amt(g.purchase), this.amt(g.cgst), this.amt(g.sgst), this.amt(g.igst)]],
-          pdfWidth: 160,
+          columns: ['', 'NET PURCHASE', 'CGST', 'SGST', 'IGST', 'TOTAL AMOUNT'],
+          rows: [['GRAND TOTAL :', this.amt(g.purchase), this.amt(g.cgst), this.amt(g.sgst), this.amt(g.igst), this.amt(grandTotalAmount)]],
+          pdfWidth: 190,
           boldColumns: [0]
         }
       ] : [],

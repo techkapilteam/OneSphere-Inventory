@@ -145,6 +145,8 @@ export interface InventoryExportTable {
   pdfWidth?: number;
   /** Body cells of these column indexes printed bold. */
   boldColumns?: number[];
+  /** Bold Total row at the end; its label cell spans the blank cells after it (like the main grid's totalRow). */
+  totalRow?: string[];
 }
 
 const HEADER_COLOR = '#0b4093';
@@ -533,6 +535,18 @@ export class InventoryExportService {
           if ((table.boldColumns || []).includes(index)) cell.font = { bold: true };
         });
       });
+      if (table.totalRow) {
+        const totals = tCols.map((_, index) => String(table.totalRow![index] ?? ''));
+        const row = ws.addRow(totals.map((value, index) => index > 0 ? this.excelCell(value).value : value));
+        totals.forEach((value, index) => {
+          const cell = row.getCell(index + 1);
+          cell.border = thin;
+          cell.font = { bold: true };
+          cell.alignment = { horizontal: index === 0 ? 'center' : 'right' };
+          if (typeof cell.value === 'number') cell.numFmt = this.excelCell(value).numFmt || '#,##0.00';
+        });
+        mergeRow(row.number, 1, this.totalRowSpan(totals, tCols.length));
+      }
     });
 
     // Totals on the right, last one bold — same as the PDF summary box.
@@ -1187,9 +1201,15 @@ export class InventoryExportService {
       const fullWidth = pageWidth - L_MARGIN - R_MARGIN;
       const width = Math.min(table.pdfWidth || fullWidth, fullWidth);
       const grouped = !!table.columnGroups?.length;
+      const tableBody: any[][] = table.rows.map(row => table.columns.map((_, index) => String(row[index] ?? '')));
+      if (table.totalRow) {
+        const totals = table.columns.map((_, index) => String(table.totalRow![index] ?? ''));
+        const span = this.totalRowSpan(totals, table.columns.length);
+        tableBody.push([{ content: totals[0], colSpan: span, styles: { halign: 'center' } }, ...totals.slice(span)]);
+      }
       autoTable(doc, {
         head: grouped ? this.pdfGroupedHead(table.columns, table.columnGroups!) : [table.columns],
-        body: table.rows.map(row => table.columns.map((_, index) => String(row[index] ?? ''))),
+        body: tableBody,
         theme: 'grid',
         startY: y,
         margin: { left: L_MARGIN, right: pageWidth - L_MARGIN - width, top: 15, bottom: 15 },
@@ -1200,6 +1220,9 @@ export class InventoryExportService {
           if (data.section === 'body' && (table.boldColumns || []).includes(data.column.index)) {
             data.cell.styles.fontStyle = 'bold';
             data.cell.styles.halign = 'center';
+          }
+          if (table.totalRow && data.section === 'body' && data.row.index === tableBody.length - 1) {
+            data.cell.styles.fontStyle = 'bold';
           }
         },
         rowPageBreak: 'avoid',
