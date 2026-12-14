@@ -697,11 +697,11 @@ export class PaymentReceiptVoucherComponent {
     this.allocAmounts.set(alloc);
   }
 
-  // Vendor Payment: keep the selected Purchase Invoice numbers bound into
-  // the narration — added on check, removed on uncheck — without touching
-  // any text the user typed around them.
+  // Vendor Payment / Customer Receipt: keep the selected Purchase / Sales
+  // Invoice numbers bound into the narration — added on check, removed on
+  // uncheck — without touching any text the user typed around them.
   private setSelectedInvoices(next: Set<number>): void {
-    if (this.mode() === 'pay') {
+    {
       const prev = this.selectedInvoiceIds();
       const numberOf = new Map(this.outstandingInvoices().map(i => [i.invoice_id, i.invoice_number]));
       let text = this.narration();
