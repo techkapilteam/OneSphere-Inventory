@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, Output, computed, effect, signal } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, Output, computed, effect, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -130,6 +130,20 @@ export function defaultPaymentModeValue(): PaymentModeSelectorValue {
   };
 }
 
+/** Same as defaultPaymentModeValue() but starting on Bank > Cheque, as if the
+ *  user had clicked Bank: the selector pre-fills the primary bank once its
+ *  bank list is available. Used by Vendor Payment / Customer Receipt. */
+export function defaultBankPaymentModeValue(): PaymentModeSelectorValue {
+  return {
+    ...defaultPaymentModeValue(),
+    mode: 'BANK',
+    bankSubType: 'CHEQUE',
+    modeKey: 'cheque',
+    summary: 'Cheque #— · —',
+    isValid: false
+  };
+}
+
 const DEFAULT_ONLINE_TYPES: PaymentModeOption[] = [
   { id: 'NEFT', label: 'NEFT' },
   { id: 'RTGS', label: 'RTGS' },
@@ -153,7 +167,7 @@ let instanceSeq = 0;
   templateUrl: './payment-mode-selector.component.html',
   styleUrl: './payment-mode-selector.component.scss'
 })
-export class PaymentModeSelectorComponent {
+export class PaymentModeSelectorComponent implements OnChanges {
   @Input() label = 'Payment'; // renders "Mode Of Payment" / "Mode Of Receipt"
   @Input() banks: PaymentModeOption[] = [];
   @Input() depositBanks: PaymentModeOption[] = [];
@@ -192,6 +206,13 @@ export class PaymentModeSelectorComponent {
   @Input()
   set value(v: Partial<PaymentModeSelectorValue> | null | undefined) {
     if (!v) return;
+    // A row that starts on Bank with no bank chosen yet gets the primary bank
+    // pre-filled (same as clicking Bank) once the bank lists arrive -- only on
+    // the first value, so a bank the user clears later isn't re-filled.
+    if (!this.firstValueApplied) {
+      this.firstValueApplied = true;
+      this.defaultBanksPending = v.mode === 'BANK' && !v.bankId && !v.depositBankId;
+    }
     this.mode.set(v.mode ?? 'CASH');
     this.bankSubType.set(v.bankSubType ?? null);
     this.bankId.set(v.bankId ?? null);
@@ -210,6 +231,16 @@ export class PaymentModeSelectorComponent {
   }
 
   @Output() valueChange = new EventEmitter<PaymentModeSelectorValue>();
+
+  private firstValueApplied = false;
+  private defaultBanksPending = false;
+
+  ngOnChanges(): void {
+    if (!this.defaultBanksPending || this.mode() !== 'BANK') return;
+    if (!this.banks.length && !this.depositBanks.length) return;
+    this.defaultBanksPending = false;
+    this.applyDefaultBanks();
+  }
 
   readonly instanceId = `pms-${++instanceSeq}`;
   readonly bankSubTypes = BANK_SUB_TYPES;
@@ -271,6 +302,7 @@ export class PaymentModeSelectorComponent {
   // ── Mode / sub-type switching ─────────────────────────────────────────
   setTopMode(next: PaymentTopMode): void {
     if (this.disabled || this.mode() === next) return;
+    this.defaultBanksPending = false;
     this.mode.set(next);
     this.resetBankFields();
     this.bankSubType.set(next === 'BANK' ? 'CHEQUE' : null);

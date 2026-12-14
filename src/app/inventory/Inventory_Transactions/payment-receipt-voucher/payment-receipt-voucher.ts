@@ -14,7 +14,7 @@ import { StickyFooterOffsetService } from '../../../core/services/Common/sticky-
 import { customerReceiptConfig, vendorPaymentConfig } from '../../Inventory_Shared/inventory-screen.model';
 import { InventoryScreenShell } from '../../Inventory_Shared/inventory-screen-shell/inventory-screen-shell';
 import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
-import { PaymentModeOption, PaymentModeSelectorComponent, PaymentModeSelectorValue, defaultPaymentModeValue } from '../../../shared/payment-mode-selector/payment-mode-selector.component';
+import { PaymentModeOption, PaymentModeSelectorComponent, PaymentModeSelectorValue, defaultBankPaymentModeValue } from '../../../shared/payment-mode-selector/payment-mode-selector.component';
 
 type VoucherMode = 'pay' | 'receipt';
 // Item 19: mode-of-payment capture now lives in the shared
@@ -846,12 +846,14 @@ export class PaymentReceiptVoucherComponent {
       // Default the new row to the first customer still short of receipts.
       const short = this.partySummaries().find(s => s.diff < -0.005);
       // Previous: amount: short ? -short.diff : 0
-      this.modeRows.update(rows => [...rows, { details: defaultPaymentModeValue(), amount: short ? Math.round(-short.diff) : 0, partyId: short?.id ?? null }]);
+      // Previous: details: defaultPaymentModeValue() (Cash highlighted by default)
+      this.modeRows.update(rows => [...rows, { details: defaultBankPaymentModeValue(), amount: short ? Math.round(-short.diff) : 0, partyId: short?.id ?? null }]);
       return;
     }
     // Previous: const remain = Math.max(0, this.referenceTotal() - this.modeTotal());
     const remain = Math.max(0, Math.round(this.referenceTotal() - this.modeTotal()));
-    this.modeRows.update(rows => [...rows, { details: defaultPaymentModeValue(), amount: remain, partyId: this.singlePartyId() }]);
+    // Previous: details: defaultPaymentModeValue() (Cash highlighted by default)
+    this.modeRows.update(rows => [...rows, { details: defaultBankPaymentModeValue(), amount: remain, partyId: this.singlePartyId() }]);
   }
   setModeParty(idx: number, partyId: number | null): void {
     this.modeRows.update(rows => rows.map((r, i) => i === idx ? { ...r, partyId } : r));
