@@ -156,6 +156,8 @@ export class NavigationService {
                 { id: 'productwise-ageing', name: 'Product-wise Ageing Report', route: '/dashboard/inventory/reports/productwise-ageing', group: 'Stock Reports' },
                 { id: 'stock-ledger', name: 'Stock Ledger Report', route: '/dashboard/inventory/reports/stock-ledger', group: 'Stock Reports' },
                 { id: 'warehouse-wise-stock', name: 'Warehouse-wise Stock Report', route: '/dashboard/inventory/reports/warehouse-wise-stock', group: 'Stock Reports' },
+                // Out-of-Stock / Zero Stock: zero / negative / below min as on date (339, 2026-12-14).
+                { id: 'out-of-stock', name: 'Stock Report', route: '/dashboard/inventory/reports/out-of-stock', group: 'Stock Reports' },
                 { id: 'purchase-order-register', name: 'Purchase Order Register', route: '/dashboard/inventory/reports/purchase-order-register', group: 'Purchase Reports' },
                 { id: 'grn-register', name: 'GRN Register', route: '/dashboard/inventory/reports/grn-register', group: 'Purchase Reports' },
                 { id: 'purchase-invoice-register', name: 'Purchase Invoice Register', route: '/dashboard/inventory/reports/purchase-invoice-register', group: 'Purchase Reports' },
