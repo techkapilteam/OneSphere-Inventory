@@ -9757,6 +9757,12 @@ body .p-connected-overlay {
     font-weight: 600;
   }
 
+  // Out-of-Stock Report status badges (339).
+  .inventory-report-status.inventory-report-status--out { background: #fee2e2; color: #b91c1c; }
+  .inventory-report-status.inventory-report-status--negative { background: #7f1d1d; color: #ffffff; }
+  .inventory-report-status.inventory-report-status--low { background: #fef3c7; color: #92400e; }
+  .inventory-report-status.inventory-report-status--never { background: #e2e8f0; color: #475569; }
+
   .inventory-report-source.source-master {
     background: #eef6ff;
     color: #1d4ed8;

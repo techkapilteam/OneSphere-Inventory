@@ -129,6 +129,51 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     defaultGroupBy: 'category',
     drillDown: true
   }),
+  // Out-of-Stock / Zero Stock Report (user 2026-12-14): stock products at zero /
+  // negative / below min level / never stocked as on the To date ("As On").
+  // Closing qty = Stock Summary (292) - endpoint out-of-stock, SP 339.
+  phaseOneReport({
+    key: 'outOfStock',
+    slug: 'out-of-stock',
+    // Previous: title: 'Out-of-Stock / Zero Stock Report' - renamed "Stock Report" (user 2026-12-14).
+    title: 'Stock Report',
+    groupId: 'stock',
+    endpoint: 'out-of-stock',
+    icon: 'pi pi-ban',
+    purpose: 'Products with zero, negative or below-minimum stock as on a date, with last purchase and sale.',
+    audience: ['Purchase', 'Warehouse', 'Business Owner'],
+    // Previous: filters: ['branchId', 'segmentId', 'warehouseId', 'toDate', 'stockStatus', ...] (As On only)
+    // From Date + To Date (user 2026-12-14): "Out of Stock" = ran out in that period.
+    filters: ['branchId', 'segmentId', 'warehouseId', 'fromDate', 'toDate', 'stockStatus', 'productId', 'productCategory', 'brand'],
+    summaryCards: [
+      // Previous: { label: 'Out of stock', valueKey: 'outOfStockCount', ... } - outOfStockCount is the qty-0 count.
+      { label: 'Zero stock', valueKey: 'outOfStockCount', icon: 'pi pi-times-circle', tone: 'rose' },
+      { label: 'Out of stock in period', valueKey: 'outInPeriodCount', icon: 'pi pi-calendar-times', tone: 'rose' },
+      { label: 'Negative stock', valueKey: 'negativeCount', icon: 'pi pi-minus-circle', tone: 'rose' },
+      { label: 'Below min level', valueKey: 'belowMinCount', icon: 'pi pi-arrow-down', tone: 'amber' },
+      { label: 'Never stocked', valueKey: 'neverStockedCount', icon: 'pi pi-inbox', tone: 'blue' },
+      { label: 'Products checked', valueKey: 'productCount', icon: 'pi pi-list', tone: 'green' }
+    ],
+    columns: cols([
+      ['segment', 'Segment', 'text', false, false],
+      ['productCode', 'Product Code'],
+      ['productName', 'Product Name'],
+      ['category', 'Category'],
+      ['brand', 'Brand', 'text', false, false],
+      ['uom', 'UOM'],
+      ['closingStock', 'Closing Qty', 'number'],
+      ['minLevel', 'Min / Reorder Level', 'number'],
+      ['shortageQty', 'Shortage Qty', 'number', true, false],
+      ['lastPurchaseDate', 'Last Purchase', 'date'],
+      ['lastVendor', 'Last Vendor'],
+      ['lastSaleDate', 'Last Sale', 'date'],
+      ['outOfStockSince', 'Out of Stock Since', 'date'],
+      ['daysOutOfStock', 'Days Out of Stock', 'number'],
+      ['status', 'Status', 'status']
+    ]),
+    defaultGroupBy: 'category',
+    drillDown: true
+  }),
   phaseOneReport({
     key: 'stockLedger',
     slug: 'stock-ledger',

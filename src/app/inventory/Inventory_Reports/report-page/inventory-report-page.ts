@@ -349,9 +349,26 @@ export class InventoryReportPageComponent implements OnInit {
   //   this.report().key === 'vendorDues' || (this.asOnToggleAvailable() && this.asOnMode()) ? 'As On' : 'To Date'
   // );
   // Vendor Dues now follows the As On checkbox like the Dues List.
+  // Previous: readonly toDateLabel = computed(() =>
+  //   this.asOnToggleAvailable() && this.asOnMode() ? 'As On' : 'To Date'
+  // );
+  // Previous (12-14): this.report().key === 'outOfStock' || ... - Stock Report now has From Date + To Date.
   readonly toDateLabel = computed(() =>
     this.asOnToggleAvailable() && this.asOnMode() ? 'As On' : 'To Date'
   );
+
+  /** Out-of-Stock Report status badge colour (styles.scss .inventory-report-status--*). */
+  statusToneClass(value: unknown): string {
+    if (this.report().key !== 'outOfStock') return '';
+    switch (String(value ?? '')) {
+      case 'Zero Stock':
+      case 'Out of Stock': return 'inventory-report-status--out';
+      case 'Negative Stock': return 'inventory-report-status--negative';
+      case 'Below Min Level': return 'inventory-report-status--low';
+      case 'Never Stocked': return 'inventory-report-status--never';
+      default: return '';
+    }
+  }
 
   setAsOnMode(checked: boolean): void {
     this.asOnMode.set(checked);
@@ -761,11 +778,17 @@ export class InventoryReportPageComponent implements OnInit {
     const to = this.hasToDateFilter() ? this.filterDateValue('toDate') : null;
     const pdfDate = (value: Date) => formatDate(value, 'dd-MMM-yyyy', 'en-US');
     // Vendor Payments prints "From Date : .. To Date : .." like the old report.
-    const periodText = from && to
+    // Previous: const periodText = from && to ... (const)
+    let periodText = from && to
       ? (this.report().key === 'vendorPaymentReport'
           ? `From Date : ${pdfDate(from)}    To Date : ${pdfDate(to)}`
           : `Between: ${pdfDate(from)} And ${pdfDate(to)}`)
       : from ? `From: ${pdfDate(from)}` : to ? `As on: ${pdfDate(to)}` : '';
+    // Out-of-Stock Report: say which list it is (Zero Stock / Negative Stock / ...).
+    if (this.report().key === 'outOfStock') {
+      const stockStatus = String(this.filterTextValue('stockStatus') || 'Zero Stock');
+      periodText = periodText ? `${periodText}    Stock Status: ${stockStatus}` : `Stock Status: ${stockStatus}`;
+    }
 
     // Previous: rows: this.sortedRows().map(row => columns.map(column => this.formatCell(row[column.key], column))),
     // The export follows the screen's "Group by": a header line per group, its rows,
@@ -1071,7 +1094,8 @@ export class InventoryReportPageComponent implements OnInit {
     department: 'pi pi-users',
     createdBy: 'pi pi-user-edit',
     approvedBy: 'pi pi-verified',
-    reportType: 'pi pi-list'
+    reportType: 'pi pi-list',
+    stockStatus: 'pi pi-ban'
   };
 
   filterIcon(key: InventoryReportFilterKey): string {
@@ -1113,7 +1137,9 @@ export class InventoryReportPageComponent implements OnInit {
       toDate: this.startOfDay(today),
       status: [],
       // GST Report: Type starts on Sale Invoice (only reports that declare the filter).
-      ...(this.report().filters.includes('reportType') ? { reportType: 'Sale Invoice' } : {})
+      ...(this.report().filters.includes('reportType') ? { reportType: 'Sale Invoice' } : {}),
+      // Out-of-Stock Report: Stock Status starts on Zero Stock.
+      ...(this.report().filters.includes('stockStatus') ? { stockStatus: 'Zero Stock' } : {})
     };
   }
 
@@ -1232,6 +1258,9 @@ export class InventoryReportPageComponent implements OnInit {
       // A date filter the report has no picker for (e.g. hidden From Date = 1st of
       // month on Dues List / Vendor Dues) must not hide older rows.
       if (key === 'fromDate' || key === 'toDate') {
+        // Stock Report (339): the dates are applied by the SP; its date columns
+        // (Last Purchase / Last Sale) must not hide rows here.
+        if (this.report().key === 'outOfStock') return true;
         // Previous: if (!this.report().filters.includes(key)) return true;
         // Also skips From Date while Dues List is in "As On" mode.
         if (key === 'fromDate' ? !this.hasFromDateFilter() : !this.hasToDateFilter()) return true;
@@ -1309,6 +1338,8 @@ export class InventoryReportPageComponent implements OnInit {
       status: ['status', 'risk'],
       // GST Report Type is sent to the API, not matched against row fields.
       reportType: [],
+      // Out-of-Stock Stock Status is sent to the API (339), not matched against row fields.
+      stockStatus: [],
       project: ['project', 'location'],
       department: ['department'],
       createdBy: ['createdBy'],
