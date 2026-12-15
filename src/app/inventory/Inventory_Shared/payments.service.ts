@@ -71,6 +71,26 @@ export interface PaymentVoucherMode {
   ref_json?: Record<string, string>;
 }
 
+/** A receipt already in the customer's ledger that still has money left to adjust. */
+export interface CustomerAdvance {
+  source_no: string;
+  source_date?: string;
+  source: 'accounts' | 'inventory';
+  particulars?: string;
+  received: number;
+  adjusted: number;
+  available: number;
+}
+
+/** Advance used on a saved Customer Receipt. */
+export interface PaymentVoucherAdvance {
+  source_no: string;
+  source_date?: string;
+  amount: number;
+  /** Adjustment JV in Accounts (Dr ADVANCES / Cr Sundry Debtors). */
+  jv_no?: string;
+}
+
 export interface PaymentVoucherAccountOption {
   id: any;
   label: string;
@@ -134,6 +154,7 @@ export interface PaymentVoucher {
   created_at?: string;
   allocations: PaymentVoucherAllocation[];
   modes: PaymentVoucherMode[];
+  advances: PaymentVoucherAdvance[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -311,7 +332,25 @@ export class PaymentsService {
         mode_key: m?.modeKey ?? m?.mode_key,
         amount: m?.amount ?? 0,
         ref_json: m?.refJson ?? m?.ref_json ?? {}
+      })),
+      advances: (r?.advances || []).map((a: any) => ({
+        source_no: a?.sourceNo ?? a?.source_no ?? '',
+        source_date: a?.sourceDate ?? a?.source_date,
+        amount: Number(a?.amount ?? 0),
+        jv_no: a?.jvNo ?? a?.jv_no ?? undefined
       }))
+    };
+  }
+
+  private normAdvance(r: any): CustomerAdvance {
+    return {
+      source_no: r?.sourceNo ?? r?.source_no ?? '',
+      source_date: r?.sourceDate ?? r?.source_date,
+      source: r?.source ?? 'accounts',
+      particulars: r?.particulars,
+      received: Number(r?.received ?? 0),
+      adjusted: Number(r?.adjusted ?? 0),
+      available: Number(r?.available ?? 0)
     };
   }
 
@@ -356,6 +395,13 @@ export class PaymentsService {
     const params = new HttpParams().set('partyType', partyType).set('partyId', String(partyId));
     return this.http.get<ApiResponse<any[]>>(this.url('available-notes'), { headers: this.headers(), params }).pipe(
       map(res => ({ ...res, data: (res.data ?? []).map(r => this.normNote(r)) }))
+    );
+  }
+
+  getCustomerAdvances(customerId: number): Observable<ApiResponse<CustomerAdvance[]>> {
+    const params = new HttpParams().set('customerId', String(customerId));
+    return this.http.get<ApiResponse<any[]>>(this.url('customer-advances'), { headers: this.headers(), params }).pipe(
+      map(res => ({ ...res, data: (res.data ?? []).map(r => this.normAdvance(r)) }))
     );
   }
 
@@ -455,6 +501,7 @@ export class PaymentsService {
     tcsPercentage?: number | null;
     allocations: { invoiceType: string; invoiceId: number; invoiceNumber?: string; allocatedAmount: number }[];
     modes: { modeKey: string; amount: number; refJson?: Record<string, string> }[];
+    advances?: { sourceNo: string; amount: number }[];
   }): Observable<ApiResponse<any>> {
     return this.http.post<ApiResponse<any>>(this.url('vouchers'), payload, { headers: this.headers() }).pipe(
       map(res => ({ ...res, data: res.data ? this.normVoucher(res.data) : undefined }))

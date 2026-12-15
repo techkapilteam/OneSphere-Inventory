@@ -27,6 +27,7 @@ describe('PaymentReceiptVoucherComponent — Voucher Date max-date cap', () => {
       getTdsCodes: () => of({ success: true, data: [] }) as any,
       getVendorFyPurchaseSummary: () => of({ success: true, data: null }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
+      getCustomerAdvances: () => of({ success: true, data: [] }) as any,
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: () => of({ chequeNumbers: [], upiNames: [] }) as any
     };

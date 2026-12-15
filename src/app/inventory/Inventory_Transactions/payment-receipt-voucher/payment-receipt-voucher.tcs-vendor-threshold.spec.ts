@@ -34,6 +34,7 @@ describe('PaymentReceiptVoucherComponent — TCS vendor FY threshold (item 22)',
       getPartyLedgerBalance: () => of({ success: true, data: 0 }) as any,
       getTdsCodes: () => of({ success: true, data: [] }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
+      getCustomerAdvances: () => of({ success: true, data: [] }) as any,
       getVendorFyPurchaseSummary: () => of({ success: true, data: summary }) as any,
       // The component loads the Accounts bank/cheque-book masters on construction.
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,

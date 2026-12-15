@@ -28,6 +28,7 @@ describe('PaymentReceiptVoucherComponent — Settlement', () => {
       getAvailableNotes: () => of({ success: true, data: [
         { note_type: 'credit_note', note_id: 55, note_number: 'CN-1', total_amount: noteOutstanding, applied_amount: 0, outstanding: noteOutstanding }
       ] }) as any,
+      getCustomerAdvances: () => of({ success: true, data: [] }) as any,
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: () => of({ chequeNumbers: [], upiNames: [] }) as any,
       savePaymentVoucher: (payload: any) => { savePayloads.push(payload); return of({ success: true, data: { voucher_number: 'RCPT-1' } }) as any; }

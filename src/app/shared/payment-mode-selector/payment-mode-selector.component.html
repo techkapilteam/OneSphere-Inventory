@@ -12,9 +12,44 @@
           (change)="setTopMode('BANK')">
         <span class="button-label">Bank{{ bankBalanceLabel ? ' - ' + bankBalanceLabel : '' }}</span>
       </label>
+      @if (advanceOptions() !== null) {
+      <label class="erp-radio-button">
+        <input type="radio" [name]="instanceId + '-top'" [checked]="mode() === 'ADVANCE'" [disabled]="disabled"
+          (change)="setTopMode('ADVANCE')">
+        <span class="button-label">Advance Adjustment</span>
+      </label>
+      }
     </div>
     @if (cashLimitError) { <div class="erp-field-error">{{ cashLimitError }}</div> }
   </div>
+
+  @if (mode() === 'ADVANCE') {
+  <div class="pms-advance mt-2">
+    <div class="row g-2">
+      <div class="col-12 col-md-8">
+        <div class="erp-form-group">
+          <label class="erp-label">Advance (Receipt in Accounts) <span class="required">*</span></label>
+          <ng-select appendTo="body" [items]="advanceOptions() ?? []" bindLabel="label" bindValue="id"
+            [ngModel]="advanceNo() || null" [ngModelOptions]="{ standalone: true }" [disabled]="disabled"
+            placeholder="Select" notFoundText="No advance available for this customer"
+            (change)="setAdvance($event)" (close)="touch('advance')"></ng-select>
+          @if (advanceError) { <div class="erp-field-error">{{ advanceError }}</div> }
+        </div>
+      </div>
+      @if (selectedAdvance; as adv) {
+      <div class="col-12 col-md-4">
+        <div class="erp-form-group">
+          <label class="erp-label">Available</label>
+          <input class="erp-input" type="text" readonly style="text-align:right"
+            [value]="'₹ ' + ((adv.available ?? 0) | number: '1.0-0':'en-IN')">
+        </div>
+      </div>
+      }
+    </div>
+    <!-- Previous: <div class="pms-advance-note">No new entry in Accounts — this amount was already received.</div> -->
+    <div class="pms-advance-note">On save a JV is posted in Accounts: Dr ADVANCES / Cr Sundry Debtors (this customer).</div>
+  </div>
+  }
 
   @if (mode() === 'BANK') {
   <div class="pms-bank-details mt-2">
