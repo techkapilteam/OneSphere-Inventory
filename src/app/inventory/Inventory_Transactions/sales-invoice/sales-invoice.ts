@@ -12,6 +12,8 @@ import { InventorySerialPickerModalComponent } from '../../Inventory_Shared/inve
 import { InventoryDeliveryAddressComponent } from '../../Inventory_Shared/inventory-delivery-address/inventory-delivery-address.component';
 import { InventoryTransportDetailsComponent } from '../../Inventory_Shared/inventory-transport-details/inventory-transport-details.component';
 import { InventoryLineProductPickerComponent } from '../../Inventory_Shared/inventory-line-product-picker/inventory-line-product-picker.component';
+import { inject } from '@angular/core';
+import { InventoryTransactionsService } from '../../Inventory_Shared/inventory-transactions.service';
 
 // Transport Details used to be a Sales-Invoice-only toggle
 // (transportDetailsEnabled()/toggleTransportDetails(), backed by plain
@@ -57,7 +59,7 @@ import { InventoryLineProductPickerComponent } from '../../Inventory_Shared/inve
 })
 export class InventorySalesInvoiceComponent extends InventoryScreenShell {
   override readonly config = salesInvoiceConfig;
-
+  private readonly chargeTypesApi = inject(InventoryTransactionsService);
   // Previous Balance: what the customer still owes on earlier posted Sales
   // Invoices — the same outstanding list Customer Receipt reads, so a
   // customer with no earlier invoice (or all paid) shows 0. The invoice
@@ -86,7 +88,14 @@ export class InventorySalesInvoiceComponent extends InventoryScreenShell {
       });
       onCleanup(() => sub.unsubscribe());
     });
+
+    // 338: charge dropdown of the Charges section (sales / both, active)
+    this.chargeTypesApi.getChargeTypes('sales').subscribe({
+      next: res => this.siChargeTypes.set((res.data ?? []).map((r: any) => this.normalizeChargeType(r))),
+      error: () => this.siChargeTypes.set([])
+    });
   }
+  
 
   balanceText(value: number): string {
     const amount = Math.round(value * 100) / 100;

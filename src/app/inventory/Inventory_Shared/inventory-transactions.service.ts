@@ -592,6 +592,9 @@ export interface PurchaseInvoice {
   subtotal: number;
   tax_amount: number;
   transport_charges?: number;
+  charges?: any[];            
+  charges_amount?: number;    
+  charges_tax_amount?: number;
   total_amount: number;
   status: string;
   created_at?: string;
@@ -1542,6 +1545,9 @@ export class InventoryTransactionsService {
       remarks: r?.remarks,
       subtotal: Number(r?.subtotal || 0), tax_amount: Number(r?.taxAmount || r?.tax_amount || 0),
       transport_charges: Number(r?.transportCharges ?? r?.transport_charges ?? 0) || 0,
+      charges: r?.charges ?? [],
+      charges_amount: Number(r?.chargesAmount ?? r?.charges_amount ?? 0) || 0,
+      charges_tax_amount: Number(r?.chargesTaxAmount ?? r?.charges_tax_amount ?? 0) || 0,
       total_amount: Number(r?.totalAmount || r?.total_amount || 0),
       status: r?.status || 'draft', created_at: r?.createdAt || r?.created_at,
       items: (r?.items || []).map((i: any) => ({
@@ -2164,13 +2170,17 @@ export class InventoryTransactionsService {
       // Whole-rupee round off (migration 275). Without it a reprint from the
       // list (Duplicate for Recipient) printed with no round off.
       round_off: Number(r?.roundOff ?? r?.round_off ?? 0) || 0,
+      charges: r.charges ?? [],
+      charges_amount: r.charges_amount ?? r.chargesAmount ?? 0,
+      charges_tax_amount: r.charges_tax_amount ?? r.chargesTaxAmount ?? 0,
       items: (r?.items || []).map((i: any) => ({
         ...this.normSalesItem(i),
         batch_no: i.batchNo || i.batch_no, serial_no: i.serialNo || i.serial_no,
         serial_numbers: i.serialNumbers ?? i.serial_numbers ?? null,
         expiry_date: i.expiryDate || i.expiry_date,
         warehouse_name: i.warehouseName || i.warehouse_name,
-        so_item_id: i.soItemId ?? i.so_item_id, dc_item_id: i.dcItemId ?? i.dc_item_id
+        so_item_id: i.soItemId ?? i.so_item_id, dc_item_id: i.dcItemId ?? i.dc_item_id,
+        line_kind: i.lineKind ?? i.line_kind ?? null
       }))
     };
   }
@@ -2189,6 +2199,20 @@ export class InventoryTransactionsService {
     return id
       ? this.http.put<ApiResponse<any>>(this.salesUrl(`invoices/${id}`), body, { headers: h })
       : this.http.post<ApiResponse<any>>(this.salesUrl('invoices'), body, { headers: h });
+  }
+
+  // 338: Charge Types (Transport, Other ...). useOn 'sales' = Sales Invoice dropdown.
+  getChargeTypes(useOn?: 'sales' | 'purchase' | null, includeInactive = false): Observable<ApiResponse<any[]>> {
+    let params = new HttpParams().set('includeInactive', String(includeInactive));
+    if (useOn) params = params.set('useOn', useOn);
+    return this.http.get<ApiResponse<any[]>>(this.salesUrl('charge-types'), { headers: this.headers(), params });
+  }
+
+    /** 344: add (id null -> POST) or edit (id -> PUT) a charge type. */
+  saveChargeType(body: any, id?: number | null): Observable<ApiResponse<any>> {
+    return id
+      ? this.http.put<ApiResponse<any>>(this.salesUrl(`charge-types/${id}`), body, { headers: this.headers() })
+      : this.http.post<ApiResponse<any>>(this.salesUrl('charge-types'), body, { headers: this.headers() });
   }
 
   // Copy type (migration 272): counts one print of a posted Sales Invoice and

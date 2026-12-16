@@ -46,7 +46,41 @@
                     <i class="pi pi-eye"></i>
                   </button>
                 }
+                                @if (config.key === 'deliveryChallan') {
+                  <span style="position:relative; display:inline-flex;">
+                    <button type="button" class="erp-btn btn-white btn-icon inventory-reference-picker-btn"
+                      title="Sales Orders on this DC" (click)="dcRefInfoOpen.set(!dcRefInfoOpen())">
+                      <i class="pi pi-info-circle"></i>
+                      @if (boundReferenceLabels().length > 1) {
+                        <span style="margin-left:2px; font-size:11px;">{{ boundReferenceLabels().length }}</span>
+                      }
+                    </button>
+                    @if (dcRefInfoOpen()) {
+                      <div style="position:absolute; top:calc(100% + 6px); right:0; z-index:1000; width:300px; background:#fff;
+                                  border:1px solid #dbe4f0; border-radius:8px; box-shadow:0 6px 18px rgba(15,23,42,.12);
+                                  padding:10px 12px; font-size:12px; color:#334155; text-align:left;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                          <strong>Sales Orders on this DC</strong>
+                          <button type="button" class="inventory-alert-close" aria-label="Close" (click)="dcRefInfoOpen.set(false)">
+                            <i class="pi pi-times"></i>
+                          </button>
+                        </div>
+                        @if (boundReferenceLabels().length) {
+                          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                            @for (ref of boundReferenceLabels(); track ref) {
+                              <span class="erp-badge badge-info">{{ ref }}</span>
+                            }
+                          </div>
+                        } @else {
+                          <div style="margin-bottom:8px;">No Sales Order picked yet.</div>
+                        }
+                        <div>One Delivery Challan can carry several Sales Orders of the same customer. × on Reference removes all of them.</div>
+                      </div>
+                    }
+                  </span>
+                }
               </div>
+             
             </div>
           }
         </div>
@@ -242,7 +276,10 @@
               <span>Add, edit or remove rows directly here before saving this document.</span>
             </div>
             <div class="inventory-line-title-actions">
-              <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" aria-label="Add row" (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+                <button type="button" class="erp-btn btn-white btn-icon btn-sm" aria-label="Add row"
+                [disabled]="!dcAllowsExtraLines()"
+                [title]="dcAllowsExtraLines() ? 'Add row' : 'Lines come from the Sales Order (goods): products cannot be added'"
+                (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
               <button type="button" class="erp-btn btn-white btn-icon btn-sm" [title]="isLineGridFullscreen() ? 'Exit full screen' : 'Full screen'" [attr.aria-label]="isLineGridFullscreen() ? 'Exit full screen' : 'Full screen'" (click)="toggleLineGridFullscreen()"><i [class]="isLineGridFullscreen() ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i></button>
             </div>
           </div>
@@ -266,8 +303,11 @@
                   <tr>
                     <td class="text-center">
                       <div class="inventory-row-actions">
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row" (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
+                        <button type="button" class="erp-btn btn-white btn-icon btn-sm"
+                          [disabled]="!dcAllowsExtraLines()"
+                          [title]="dcAllowsExtraLines() ? 'Add row' : 'Lines come from the Sales Order (goods): products cannot be added'"
+                          (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+                          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row" (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
                       </div>
                     </td>
                     @let rowView = rowViews[rowIndex];
@@ -339,6 +379,11 @@
                         @if (cellApplies && cellView?.stockHint; as stockHint) {
                           <small [class]="cellView?.stockHintClass">
                             <i class="pi pi-info-circle" style="font-size:9px"></i> {{ stockHint }}
+                          </small>
+                        }                        
+                        @if (lineGridColumnIsProduct(column) && dcSentEarlierHint(rowIndex); as sentHint) {
+                          <small style="display:block; margin-top:4px; font-size:11px; color:#64748b; white-space:nowrap;">
+                            <i class="pi pi-history" style="font-size:9px"></i> {{ sentHint }}
                           </small>
                         }
                         @if (cellApplies && cellView?.priceHint; as priceHint) {

@@ -360,6 +360,15 @@ export class InventoryPurchaseInvoiceComponent extends InventoryScreenShell impl
   readonly expandedAttachmentImageZoom = signal(1);
   readonly expandedAttachmentImageRotation = signal(0);
 
+  constructor() {
+    super();
+    // 342: charge dropdown of the Charges section (purchase / both, active)
+    this.txService.getChargeTypes('purchase').subscribe({
+      next: res => this.siChargeTypes.set((res.data ?? []).map((r: any) => this.normalizeChargeType(r))),
+      error: () => this.siChargeTypes.set([])
+    });
+  }
+
   // Auto-opens the Posted GRNs tray once, as soon as the segment is known.
   // This used to fire on fixed 0/350/900ms timers; the 0ms one ran before the
   // segment list loaded, so its request had no segmentId and the tray listed

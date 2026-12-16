@@ -542,6 +542,22 @@
                 </tr>
                 @let roundOffFooter = invoiceRoundOffFooter();
                 @if (roundOffFooter) {
+                
+                                @if (config.key === 'salesInvoice' && siChargesTotals().amount > 0) {
+                <tr class="inventory-line-total-row">
+                  <td class="text-center"></td>
+                  <td></td>
+                  @for (column of renderedColumns; track column) {
+                  <td>
+                    @if (column === 'Item / SKU') {
+                    <strong>Charges (incl. GST)</strong>
+                    } @else if (column === 'Amount') {
+                    <strong>{{ siChargesFooterText() }}</strong>
+                    }
+                  </td>
+                  }
+                </tr>
+                }
                 <tr class="inventory-line-total-row">
                   <td class="text-center"></td>
                   <td></td>
@@ -598,6 +614,77 @@
               </tfoot>
             </table>
           </div>
+                    <!-- 338: Charges (Transport, Other ...) billed to the customer, GST on them -->
+          @if (config.key === 'salesInvoice') {
+          <div class="inventory-line-title" style="margin-top:12px;">
+            <div>
+              <strong>Charges</strong>
+              <span>Transport and other charges billed to the customer. GST is added on them.</span>
+            </div>
+            <div class="inventory-line-title-actions">
+              <button type="button" class="erp-btn btn-white btn-sm" (click)="addSiCharge()">
+                <i class="pi pi-plus"></i> Add charge
+              </button>
+            </div>
+          </div>
+          @if (siCharges().length) {
+          <div class="tbl-wrap">
+            <table class="erp-table compact">
+              <thead>
+                <tr>
+                  <th style="min-width:200px;">Charge</th>
+                  <th>SAC</th>
+                  <th class="text-right" style="min-width:120px;">Amount</th>
+                  <th style="min-width:90px;">GST %</th>
+                  <th class="text-right">GST</th>
+                  <th class="text-right">Total</th>
+                  <th class="text-center"></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (c of siCharges(); track $index; let i = $index) {
+                <tr>
+                  <td>
+                    <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select" appendTo="body"
+                      [items]="siChargeTypes()" bindLabel="name" bindValue="id" [clearable]="false"
+                      [ngModel]="c.chargeTypeId" (ngModelChange)="setSiChargeType(i, $event)" placeholder="Select charge">
+                    </ng-select>
+                  </td>
+                  <td>{{ siChargeType(c.chargeTypeId)?.sacCode || '-' }}</td>
+                  <td>
+                    <input class="erp-input inventory-grid-input text-right" type="number" min="0"
+                      [ngModel]="c.amount" (ngModelChange)="setSiChargeAmount(i, $event)" placeholder="0.00" />
+                  </td>
+                  <td>
+                    <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select" appendTo="body"
+                      [items]="siGstRateOptions" [clearable]="false" [searchable]="false"
+                      [ngModel]="siChargeRate(c)" (ngModelChange)="setSiChargeGst(i, $event)">
+                    </ng-select>
+                  </td>
+                  <td class="text-right">{{ siChargeTax(c) | number:'1.2-2' }}</td>
+                  <td class="text-right"><strong>{{ siChargeLineTotal(c) | number:'1.2-2' }}</strong></td>
+                  <td class="text-center">
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove charge"
+                      (click)="removeSiCharge(i)"><i class="pi pi-trash"></i></button>
+                  </td>
+                </tr>
+                }
+              </tbody>
+              <tfoot>
+                @let chTot = siChargesTotals();
+                <tr class="inventory-line-total-row">
+                  <td colspan="2"><strong>Total charges</strong></td>
+                  <td class="text-right"><strong>{{ chTot.amount | number:'1.2-2' }}</strong></td>
+                  <td></td>
+                  <td class="text-right"><strong>{{ chTot.tax | number:'1.2-2' }}</strong></td>
+                  <td class="text-right"><strong>{{ chTot.amount + chTot.tax | number:'1.2-2' }}</strong></td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          }
+          }
           @if (isLineGridFullscreen()) {
           <div class="inventory-line-fullscreen-actions">
             @if (saveError()) {
@@ -945,6 +1032,40 @@
                   } @else {
                   <span class="inventory-field-hint">No items found.</span>
                   }
+                  <!-- 338: charges of the invoice, shown only when it has any -->
+                  @let siCh = siExpandedCharges(row);
+                  @if (siCh.length) {
+                  <table class="pr-expand-items-table" style="margin-top:8px;">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Charge</th>
+                        <th>SAC</th>
+                        <th>Amount</th>
+                        <th>GST</th>
+                        <th>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (c of siCh; track $index) {
+                      <tr>
+                        <td>{{ $index + 1 }}</td>
+                        <td><strong>{{ c.name }}</strong></td>
+                        <td>{{ c.sac || '-' }}</td>
+                        <td>{{ c.amount }}</td>
+                        <td>{{ c.rate }}% (Rs. {{ c.tax }})</td>
+                        <td>{{ c.total }}</td>
+                      </tr>
+                      }
+                    </tbody>
+                    <tfoot>
+                      <tr class="grn-expand-total-row">
+                        <td colspan="5" class="text-right"><strong>Invoice Total (items + charges + round off)</strong></td>
+                        <td><strong>Rs. {{ siExpandedInvoiceTotal(row) | number:'1.2-2' }}</strong></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                  }
                   @if (isSalesTransactionDraftRow(row)) {
                   <div class="grn-expand-actions">
                     <button type="button" class="erp-btn btn-primary btn-sm" [disabled]="isSaving()"
@@ -1014,7 +1135,12 @@
               @for (g of salesInvoiceRefGroups(); track g.key) {
               <tr>
                 <td class="text-center">
-                  <i class="pi" [class.pi-truck]="g.kind === 'dcs' || g.kind === 'dc'"
+                  <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Show items"
+                    (click)="toggleRefPickerExpand(g.key)">
+                    <i class="pi" [class.pi-chevron-down]="isRefPickerExpanded(g.key)"
+                      [class.pi-chevron-right]="!isRefPickerExpanded(g.key)"></i>
+                  </button>
+                  <i class="pi" style="margin-left:6px;" [class.pi-truck]="g.kind === 'dcs' || g.kind === 'dc'"
                     [class.pi-box]="g.kind === 'bundle'" [class.pi-file]="g.kind === 'so'"></i>
                 </td>
                 @if (refPickerDocsHaveType()) { <td>{{ g.kind === 'dc' ? 'DC' : 'SO' }}</td> }
@@ -1027,6 +1153,37 @@
                     (click)="selectSalesInvoiceGroup(g)">Select</button>
                 </td>
               </tr>
+              @if (isRefPickerExpanded(g.key)) {
+              <tr class="pr-expand-tr">
+                <td [attr.colspan]="refPickerDocsHaveType() ? 7 : 6">
+                  <div class="pr-expand-content">
+                    @let gItems = siRefGroupItems(g);
+                    @if (gItems.length) {
+                    <table class="pr-expand-items-table">
+                      <thead>
+                        <tr><th>Product</th><th>From</th><th>Variant / Attribute</th><th>UOM</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
+                      </thead>
+                      <tbody>
+                        @for (x of gItems; track $index) {
+                        <tr>
+                          <td>{{ x.item.product_name }}</td>
+                          <td>{{ x.from }}</td>
+                          <td>{{ refPickerItemVariantText(x.item) }}</td>
+                          <td>{{ x.item.uom_name || '-' }}</td>
+                          <td>{{ x.qty }}</td>
+                          <td>{{ x.item.rate ?? '-' }}</td>
+                          <td>{{ x.item.amount ?? '-' }}</td>
+                        </tr>
+                        }
+                      </tbody>
+                    </table>
+                    } @else {
+                    <span class="inventory-field-hint">No items left to invoice.</span>
+                    }
+                  </div>
+                </td>
+              </tr>
+              }
               }
               } @else {
               @for (doc of refPickerDisplayDocs(); track referenceDocTrackKey(doc)) {
