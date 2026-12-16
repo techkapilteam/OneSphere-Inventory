@@ -28,7 +28,8 @@
     <div class="row g-2">
       <div class="col-12 col-md-8">
         <div class="erp-form-group">
-          <label class="erp-label">Advance (Receipt in Accounts) <span class="required">*</span></label>
+          <!-- Previous: <label class="erp-label">Advance (Receipt in Accounts) <span class="required">*</span></label> -->
+          <label class="erp-label">Advance Ledger (Accounts) <span class="required">*</span></label>
           <ng-select appendTo="body" [items]="advanceOptions() ?? []" bindLabel="label" bindValue="id"
             [ngModel]="advanceNo() || null" [ngModelOptions]="{ standalone: true }" [disabled]="disabled"
             placeholder="Select" notFoundText="No advance available for this customer"

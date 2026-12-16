@@ -147,8 +147,10 @@ export class PaymentReceiptVoucherComponent {
       // Previous: { id: a.source_no, label: `${a.source_no} · ${date} · Available ${amt}` }
       // ADVANCES ledger names rarely match the customer, so the ledger is part of the label.
       out[+partyId] = list.map(a => {
-        // summary = what the row shows once picked; label adds the amount left
-        const summary = [a.ledger_name, a.source_no, this.fmtDate(a.source_date)].filter(Boolean).join(' · ');
+        // summary = what the row shows once picked; label adds the amount left.
+        // One option per ADVANCES ledger, as in the Account Summary.
+        // Previous: [a.ledger_name, a.source_no, this.fmtDate(a.source_date)].filter(Boolean).join(' · ')
+        const summary = a.ledger_name || a.source_no;
         return { id: advanceKey(a), label: `${summary} · Available ${this.fmt(a.available)}`, summary, available: a.available };
       });
     }
@@ -1032,7 +1034,8 @@ export class PaymentReceiptVoucherComponent {
     const paidModes = v.modes.filter(m => (m.amount || 0) > 0);
     // Previous: if (!paidModes.length) return { text: 'Adjusted', cls: 'badge-info', title: 'Settled by credit note' };
     if (!paidModes.length) {
-      const used = (v.advances || []).map(a => a.source_no).join(', ');
+      // Previous: .map(a => a.source_no)
+      const used = (v.advances || []).map(a => a.ledger_name || a.source_no).join(', ');
       return { text: 'Adjusted', cls: 'badge-info', title: used ? `Adjusted against advance ${used}` : 'Settled by credit note' };
     }
     const isCash = paidModes.every(m => (m.mode_key || '').toLowerCase() === 'cash');
@@ -1104,7 +1107,9 @@ export class PaymentReceiptVoucherComponent {
       })
       // Advances used on a Customer Receipt print as their own mode.
       // Previous: .concat((v.advances || []).map(a => `ADVANCE ADJUSTMENT (Ref: ${a.source_no})`))
-      .concat((v.advances || []).map(a => `ADVANCE ADJUSTMENT (Ref: ${a.source_no}${a.ledger_name ? `, ${a.ledger_name}` : ''}${a.jv_no ? `, JV: ${a.jv_no}` : ''})`))
+      // Previous: `ADVANCE ADJUSTMENT (Ref: ${a.source_no}${a.ledger_name ? `, ${a.ledger_name}` : ''}${a.jv_no ? `, JV: ${a.jv_no}` : ''})`
+      // New rows keep the ledger as the advance; older rows still show their receipt number.
+      .concat((v.advances || []).map(a => `ADVANCE ADJUSTMENT (${a.ledger_name || `Ref: ${a.source_no}`}${a.jv_no ? `, JV: ${a.jv_no}` : ''})`))
       .join(', ');
     const advanceAdjusted = (v.advances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
     const cheque = this.chequeDetails(v);
@@ -1331,7 +1336,8 @@ export class PaymentReceiptVoucherComponent {
     const pickedTwice = advanceRows.find((r, i) => advanceRows.findIndex(o => o.details.advanceNo === r.details.advanceNo) !== i);
     if (pickedTwice) {
       const twice = this.findAdvance(this.rowParty(pickedTwice), pickedTwice.details.advanceNo);
-      this.notifyError(`Advance ${twice?.source_no ?? ''} is picked in two rows. Use one row per advance.`);
+      // Previous: `Advance ${twice?.source_no ?? ''} is picked in two rows. Use one row per advance.`
+      this.notifyError(`Advance ${twice?.ledger_name ?? twice?.source_no ?? ''} is picked in two rows. Use one row per advance.`);
       return;
     }
     // A row whose advance is no longer in the list (refreshed / used elsewhere).
