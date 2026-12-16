@@ -202,7 +202,7 @@
         <div class="inventory-line-title">
           <div>
             <strong>{{ mode() === 'pay' ? 'Payment' : 'Receipt' }} Mode(s)</strong>
-            <span>Split across multiple modes if needed — same Cash / Bank (Cheque, Online, Debit Card, Credit Card) flow as Accounts' General Receipt.</span>
+            <span>Split across multiple modes if needed — same Cash / Bank (Cheque, Online, Debit Card, Credit Card) flow as Accounts' General Receipt.@if (mode() === 'receipt') { Advance Adjustment uses money the customer already paid.}</span>
           </div>
         </div>
         <button type="button" class="erp-btn btn-primary btn-sm mb-2" (click)="addMode()">
@@ -245,6 +245,7 @@
                 [onlinePaymentTypes]="accountOnlinePaymentTypes()"
                 [chequeNumbers]="chequeNumbersFor(row)"
                 [upiOptions]="upiNamesFor(row)"
+                [advances]="advanceOptionsFor(row)"
                 (valueChange)="setModeDetails(idx, $event)">
               </app-payment-mode-selector>
             </div>
@@ -260,7 +261,8 @@
             @if (Math.abs(modeDiff()) < 0.5) {
               <span class="pay-ok">✓ Fully matched</span>
             } @else if (modeShort()) {
-              <span class="pay-warn">Short by {{ fmt(-modeDiff()) }}</span>
+              <!-- Previous: <span class="pay-warn">Short by {{ fmt(-modeDiff()) }}</span> -->
+              <span class="pay-warn">Short by {{ fmt(-modeDiff()) }}{{ mode() === 'receipt' ? ' — stays due on the invoice' : '' }}</span>
             } @else {
               <span class="pay-ok">Excess {{ fmt(modeDiff()) }} — on account</span>
             }
@@ -426,6 +428,9 @@
       <div class="pay-f-item"><div class="pay-f-k">Remaining Due</div><div class="pay-f-v w">{{ fmt(remainingOutstanding()) }}</div></div>
       @if (totalNotesApplied() > 0) {
         <div class="pay-f-item"><div class="pay-f-k">Notes Applied</div><div class="pay-f-v n">{{ fmt(totalNotesApplied()) }}</div></div>
+      }
+      @if (advanceTotal() > 0) {
+        <div class="pay-f-item"><div class="pay-f-k">Advance Adjusted</div><div class="pay-f-v n">{{ fmt(advanceTotal()) }}</div></div>
       }
       <div class="pay-f-item"><div class="pay-f-k">On Account</div><div class="pay-f-v a">{{ fmt(onAccountAmount()) }}</div></div>
       @if (mode() === 'pay' && tdsApplicable() && tdsAmount() > 0) {

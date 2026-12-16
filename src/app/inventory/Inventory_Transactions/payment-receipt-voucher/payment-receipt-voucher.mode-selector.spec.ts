@@ -37,6 +37,7 @@ describe('PaymentReceiptVoucherComponent — mode-of-payment integration (item 1
       getTdsCodes: () => of({ success: true, data: [] }) as any,
       getVendorFyPurchaseSummary: () => of({ success: true, data: null }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
+      getCustomerAdvances: () => of({ success: true, data: [] }) as any,
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: (bankId: any) => { bankDetailsCalls.push(bankId); return of({ chequeNumbers: [{ id: '501', label: '501', bookId: 1 }], upiNames: [] }) as any; },
       savePaymentVoucher: (payload: any) => { savePayload = payload; return of({ success: true, data: { voucher_number: 'PV-EL-26-00001' } }) as any; }

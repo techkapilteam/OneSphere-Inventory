@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, Output, computed, effect, signal } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, Output, computed, effect, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -48,7 +48,9 @@ import { DatePickerModule } from 'primeng/datepicker';
 //     control exists on the form but nothing in the template ever
 //     writes to it.
 
-export type PaymentTopMode = 'CASH' | 'BANK';
+// ADVANCE: Customer Receipt only -- adjusts a receipt already in the customer's
+// ledger against the invoices. Offered only when the host passes `advances`.
+export type PaymentTopMode = 'CASH' | 'BANK' | 'ADVANCE';
 export type PaymentBankSubType = 'CHEQUE' | 'ONLINE' | 'DEBIT_CARD' | 'CREDIT_CARD';
 
 // Item 20: flat per-transaction cap on a single Cash-mode payment/receipt --
@@ -74,6 +76,10 @@ export interface PaymentModeOption {
   /** Bank lists only -- accounts.tbl_mst_bank_configuration.isprimary. The
    *  primary bank is auto-selected when the Bank tab is opened. */
   isPrimary?: boolean;
+  /** Advance list only -- amount still left to adjust on that receipt. */
+  available?: number;
+  /** Advance list only -- short text shown on the row once picked (label minus the amount). */
+  summary?: string;
 }
 
 export interface PaymentModeSelectorValue {
@@ -98,6 +104,8 @@ export interface PaymentModeSelectorValue {
   upiId: string;
   depositBankId: any | null;
   depositBankName: string;
+  /** ADVANCE only: receipt number being adjusted, e.g. RJV1566/26-27. */
+  advanceNo: string;
   /** Short storage key for the caller's own mode_key column/field. 'cash' is
    *  used verbatim by Inventory's ledger-posting logic to route to CASH ON
    *  HAND vs BANK -- keep it lowercase 'cash' if wiring this into that flow. */
@@ -124,9 +132,24 @@ export function defaultPaymentModeValue(): PaymentModeSelectorValue {
     upiId: '',
     depositBankId: null,
     depositBankName: '',
+    advanceNo: '',
     modeKey: 'cash',
     summary: 'Cash',
     isValid: true
+  };
+}
+
+/** Same as defaultPaymentModeValue() but starting on Bank > Cheque, as if the
+ *  user had clicked Bank: the selector pre-fills the primary bank once its
+ *  bank list is available. Used by Vendor Payment / Customer Receipt. */
+export function defaultBankPaymentModeValue(): PaymentModeSelectorValue {
+  return {
+    ...defaultPaymentModeValue(),
+    mode: 'BANK',
+    bankSubType: 'CHEQUE',
+    modeKey: 'cheque',
+    summary: 'Cheque #— · —',
+    isValid: false
   };
 }
 
@@ -153,7 +176,7 @@ let instanceSeq = 0;
   templateUrl: './payment-mode-selector.component.html',
   styleUrl: './payment-mode-selector.component.scss'
 })
-export class PaymentModeSelectorComponent {
+export class PaymentModeSelectorComponent implements OnChanges {
   @Input() label = 'Payment'; // renders "Mode Of Payment" / "Mode Of Receipt"
   @Input() banks: PaymentModeOption[] = [];
   @Input() depositBanks: PaymentModeOption[] = [];
@@ -172,6 +195,12 @@ export class PaymentModeSelectorComponent {
   @Input() cashBalanceLabel = '';
   @Input() bankBalanceLabel = '';
   @Input() disabled = false;
+  /** Receipts the customer can still adjust. null = the Advance option is not shown.
+   *  Kept in a signal so isValid re-computes when the list arrives or changes. */
+  @Input()
+  set advances(v: PaymentModeOption[] | null | undefined) { this.advanceOptions.set(v ?? null); }
+  get advances(): PaymentModeOption[] | null { return this.advanceOptions(); }
+  readonly advanceOptions = signal<PaymentModeOption[] | null>(null);
 
   @Input()
   set cashLimit(v: number | null | undefined) {
@@ -192,6 +221,13 @@ export class PaymentModeSelectorComponent {
   @Input()
   set value(v: Partial<PaymentModeSelectorValue> | null | undefined) {
     if (!v) return;
+    // A row that starts on Bank with no bank chosen yet gets the primary bank
+    // pre-filled (same as clicking Bank) once the bank lists arrive -- only on
+    // the first value, so a bank the user clears later isn't re-filled.
+    if (!this.firstValueApplied) {
+      this.firstValueApplied = true;
+      this.defaultBanksPending = v.mode === 'BANK' && !v.bankId && !v.depositBankId;
+    }
     this.mode.set(v.mode ?? 'CASH');
     this.bankSubType.set(v.bankSubType ?? null);
     this.bankId.set(v.bankId ?? null);
@@ -207,9 +243,20 @@ export class PaymentModeSelectorComponent {
     this.upiId.set(v.upiId ?? '');
     this.depositBankId.set(v.depositBankId ?? null);
     this.depositBankName.set(v.depositBankName ?? '');
+    this.advanceNo.set(v.advanceNo ?? '');
   }
 
   @Output() valueChange = new EventEmitter<PaymentModeSelectorValue>();
+
+  private firstValueApplied = false;
+  private defaultBanksPending = false;
+
+  ngOnChanges(): void {
+    if (!this.defaultBanksPending || this.mode() !== 'BANK') return;
+    if (!this.banks.length && !this.depositBanks.length) return;
+    this.defaultBanksPending = false;
+    this.applyDefaultBanks();
+  }
 
   readonly instanceId = `pms-${++instanceSeq}`;
   readonly bankSubTypes = BANK_SUB_TYPES;
@@ -229,6 +276,7 @@ export class PaymentModeSelectorComponent {
   readonly upiId = signal('');
   readonly depositBankId = signal<any | null>(null);
   readonly depositBankName = signal('');
+  readonly advanceNo = signal('');
   readonly amountValue = signal<number>(0);
   readonly cashLimitValue = signal<number>(CASH_MODE_LIMIT);
 
@@ -271,8 +319,10 @@ export class PaymentModeSelectorComponent {
   // ── Mode / sub-type switching ─────────────────────────────────────────
   setTopMode(next: PaymentTopMode): void {
     if (this.disabled || this.mode() === next) return;
+    this.defaultBanksPending = false;
     this.mode.set(next);
     this.resetBankFields();
+    this.advanceNo.set('');
     this.bankSubType.set(next === 'BANK' ? 'CHEQUE' : null);
     if (next === 'BANK') this.applyDefaultBanks();
   }
@@ -379,6 +429,14 @@ export class PaymentModeSelectorComponent {
     this.depositBankId.set(null);
     this.depositBankName.set(v || '');
   }
+  setAdvance(v: any): void {
+    const id = this.valueId(v);
+    this.advanceNo.set(id === null || id === undefined ? '' : String(id));
+  }
+
+  get selectedAdvance(): PaymentModeOption | null {
+    return this.findOption(this.advanceOptions() ?? [], this.advanceNo());
+  }
 
   // ── Touched / validation display ──────────────────────────────────────
   touch(field: string): void {
@@ -433,6 +491,15 @@ export class PaymentModeSelectorComponent {
     if (this.bankSubType() !== 'CREDIT_CARD' || !this.showFieldError('bankFinancialServices')) return '';
     return this.bankFinancialServices().trim() ? '' : 'Bank / Financial Services Is Required';
   }
+  get advanceError(): string {
+    if (this.mode() !== 'ADVANCE') return '';
+    const picked = this.selectedAdvance;
+    if (!picked) return this.showFieldError('advance') ? 'Please Select Advance' : '';
+    const left = picked.available ?? 0;
+    return this.amountValue() > left + 0.005
+      ? `Only Rs ${Math.round(left).toLocaleString('en-IN')} is left on ${picked.id}.`
+      : '';
+  }
   get depositBankError(): string {
     if (!this.showFieldError('depositBankName')) return '';
     return this.depositBankId() || this.depositBankName().trim() ? '' : 'Please Select Deposited Bank Name';
@@ -465,6 +532,10 @@ export class PaymentModeSelectorComponent {
   // ── Value assembly ──────────────────────────────────────────────────────
   private computeValid(mode: PaymentTopMode, sub: PaymentBankSubType | null): boolean {
     if (mode === 'CASH') return this.amountValue() <= this.cashLimitValue();
+    if (mode === 'ADVANCE') {
+      const picked = this.selectedAdvance;
+      return !!picked && this.amountValue() <= (picked.available ?? 0) + 0.005;
+    }
     if (!sub) return false;
     const hasBankName = !!(this.bankId() || this.bankName().trim());
     const hasDepositBank = !!(this.depositBankId() || this.depositBankName().trim());
@@ -499,6 +570,12 @@ export class PaymentModeSelectorComponent {
 
   private buildSummary(mode: PaymentTopMode, sub: PaymentBankSubType | null): string {
     if (mode === 'CASH') return 'Cash';
+    // Previous: `Advance Adjustment · ${this.advanceNo() || '—'}`
+    // Previous: this.selectedAdvance?.label?.split(' · Available')[0]
+    if (mode === 'ADVANCE') {
+      const picked = this.selectedAdvance?.summary || this.selectedAdvance?.label;
+      return `Advance Adjustment · ${picked || '—'}`;
+    }
     if (!sub) return 'Bank';
     const bankLabel = this.bankName() || '—';
     switch (sub) {
@@ -514,6 +591,7 @@ export class PaymentModeSelectorComponent {
     const bankSubType = mode === 'BANK' ? this.bankSubType() : null;
     const modeKey = mode === 'CASH'
       ? 'cash'
+      : mode === 'ADVANCE' ? 'advance'
       : bankSubType === 'CHEQUE' ? 'cheque'
         : bankSubType === 'ONLINE' ? 'online'
           : bankSubType === 'DEBIT_CARD' ? 'debit_card'
@@ -536,6 +614,7 @@ export class PaymentModeSelectorComponent {
       upiId: this.upiId(),
       depositBankId: this.depositBankId(),
       depositBankName: this.depositBankName(),
+      advanceNo: mode === 'ADVANCE' ? this.advanceNo() : '',
       modeKey,
       summary: this.buildSummary(mode, bankSubType),
       isValid: this.computeValid(mode, bankSubType)

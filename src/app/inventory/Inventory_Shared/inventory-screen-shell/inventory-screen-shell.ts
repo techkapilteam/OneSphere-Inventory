@@ -95,6 +95,7 @@ interface GridExportPayload {
   pdfRuleAboveField?: string;
   pdfFieldRowDivider?: boolean;
   pdfOneLinePercentHead?: boolean;
+  pdfOneLineAmounts?: boolean;
   copyType?: string;
   terms?: string[];
   bankDetails?: Array<[string, string]>;
@@ -9611,6 +9612,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       // headings on one straight line (user request 2026-11-21).
       pdfFieldRowDivider: true,
       pdfOneLinePercentHead: rows.length ? true : undefined,
+      // Line amounts (Rate, Amount, Taxable Value, CGST/SGST, TOTAL) on one
+      // line, never wrapping down (user request 2026-12-11).
+      pdfOneLineAmounts: rows.length ? true : undefined,
       boldCellSegments: rows.length ? this.documentSerialSegments(record) : undefined,
       fileName: `Sales_Invoice_${docNo || 'Selected_Record'}`
     };
@@ -9988,6 +9992,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       pdfRuleAboveField: payload.pdfRuleAboveField,
       pdfFieldRowDivider: payload.pdfFieldRowDivider,
       pdfOneLinePercentHead: payload.pdfOneLinePercentHead,
+      pdfOneLineAmounts: payload.pdfOneLineAmounts,
       copyType: payload.copyType,
       terms: payload.terms,
       bankDetails: payload.bankDetails,

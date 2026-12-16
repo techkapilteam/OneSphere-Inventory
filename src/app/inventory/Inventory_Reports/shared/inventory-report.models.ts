@@ -40,7 +40,9 @@ export type InventoryReportFilterKey =
   | 'createdBy'
   | 'approvedBy'
   // GST Report (2026-11-30): Sale Invoice / Purchase Invoice / Cancel/Return.
-  | 'reportType';
+  | 'reportType'
+  // Out-of-Stock Report (2026-12-14, SP 339): Zero / Negative / Zero + Negative / Below Min / Never Stocked.
+  | 'stockStatus';
 
 export type InventoryReportColumnType = 'text' | 'number' | 'currency' | 'date' | 'percent' | 'status';
 
@@ -112,8 +114,14 @@ export const INVENTORY_REPORT_PRIMARY_FILTERS: InventoryReportFilterKey[] = [
   'fromDate',
   'toDate',
   'status',
-  'reportType'
+  'reportType',
+  'stockStatus'
 ];
+
+/** Stock Report "Stock Status" options; the label is sent as stockStatus (339 accepts labels).
+ *  Zero Stock = qty 0 on To Date; Out of Stock = ran out between From Date and To Date. */
+// Previous: ['Zero Stock', 'Negative Stock', 'Zero + Negative', 'Below Min Level', 'Never Stocked']
+export const OUT_OF_STOCK_STATUSES = ['Zero Stock', 'Out of Stock', 'Negative Stock', 'Below Min Level', 'Never Stocked'];
 
 /** GST Report "Type" options -> API reportType (323 sp_get_gst_report). */
 export const GST_REPORT_TYPES: Record<string, 'SI' | 'PI' | 'CR'> = {
@@ -150,5 +158,7 @@ export const INVENTORY_COMMON_REPORT_FILTERS: InventoryReportFilterDefinition[] 
   { key: 'createdBy', label: 'Created By', type: 'multiselect', placeholder: 'Select user', options: [] },
   { key: 'approvedBy', label: 'Approved By', type: 'multiselect', placeholder: 'Select approver', options: [] },
   // GST Report only (fixed list, not master data).
-  { key: 'reportType', label: 'Type', type: 'select', placeholder: 'Select type', options: ['Sale Invoice', 'Purchase Invoice', 'Cancel/Return'] }
+  { key: 'reportType', label: 'Type', type: 'select', placeholder: 'Select type', options: ['Sale Invoice', 'Purchase Invoice', 'Cancel/Return'] },
+  // Out-of-Stock Report only (fixed list, not master data).
+  { key: 'stockStatus', label: 'Stock Status', type: 'select', placeholder: 'Select stock status', options: OUT_OF_STOCK_STATUSES }
 ];

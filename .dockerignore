@@ -7,3 +7,5 @@ dist
 coverage
 **/.env
 **/.env.*
+# the walkthrough video is mounted from the server, never built into the image
+public/guide-videos
