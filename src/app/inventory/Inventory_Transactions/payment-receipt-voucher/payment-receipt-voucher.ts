@@ -46,6 +46,19 @@ const CASH_RECEIPT_LIMIT = 199000;
 
 const NO_BANK_OPTIONS: PaymentModeOption[] = [];
 
+// Mode key the payment-mode selector gives an Advance Adjustment row.
+const ADVANCE_MODE_KEY = 'advance';
+// Whole-rupee round off allowed when an advance is checked against the invoices.
+const ADVANCE_OVER_INVOICE_TOLERANCE = 0.5;
+
+// An advance = advance ledger + receipt number (the same receipt number can sit
+// on two ledgers), so the dropdown id joins both. The id is only ever matched
+// back to the advance it came from (findAdvance), never taken apart.
+// Previous: `${a.account_id}|${a.source_no}` plus splitAdvanceKey() parsing it back.
+function advanceKey(a: CustomerAdvance): string {
+  return JSON.stringify([a.account_id ?? null, a.source_no]);
+}
+
 @Component({
   selector: 'app-payment-receipt-voucher',
   standalone: true,
@@ -131,11 +144,13 @@ export class PaymentReceiptVoucherComponent {
   readonly advanceOptionsByParty = computed<Record<number, PaymentModeOption[]>>(() => {
     const out: Record<number, PaymentModeOption[]> = {};
     for (const [partyId, list] of Object.entries(this.customerAdvances())) {
-      out[+partyId] = list.map(a => ({
-        id: a.source_no,
-        label: `${a.source_no} · ${this.fmtDate(a.source_date)} · Available ${this.fmt(a.available)}`,
-        available: a.available
-      }));
+      // Previous: { id: a.source_no, label: `${a.source_no} · ${date} · Available ${amt}` }
+      // ADVANCES ledger names rarely match the customer, so the ledger is part of the label.
+      out[+partyId] = list.map(a => {
+        // summary = what the row shows once picked; label adds the amount left
+        const summary = [a.ledger_name, a.source_no, this.fmtDate(a.source_date)].filter(Boolean).join(' · ');
+        return { id: advanceKey(a), label: `${summary} · Available ${this.fmt(a.available)}`, summary, available: a.available };
+      });
     }
     return out;
   });
@@ -275,9 +290,11 @@ export class PaymentReceiptVoucherComponent {
   // Previous: Math.max(0, this.totalOutstanding() - this.totalAllocated())
   // Previous: Math.max(0, this.previousBalance() - this.totalAllocated())
   // Previous: this.previousBalance() - this.modeTotal() - ...
-  // An adjusted advance is already in the ledger balance, so only new money reduces it.
+  // Previous: this.previousBalance() - this.receivedTotal() - ...
+  // (an adjusted advance was left out). The advance sits under ADVANCES, and the
+  // JV posted on save credits the customer's ledger, so it reduces the due too.
   readonly remainingOutstanding = computed(() => Math.max(0,
-    this.previousBalance() - this.receivedTotal() - (this.mode() === 'pay' ? this.tdsAmount() : 0)));
+    this.previousBalance() - this.modeTotal() - (this.mode() === 'pay' ? this.tdsAmount() : 0)));
 
   // GST embedded in the amount currently allocated to selected invoices,
   // split proportionally per invoice (an invoice's own tax_amount / total_amount ratio).
@@ -373,7 +390,7 @@ export class PaymentReceiptVoucherComponent {
   readonly modeTotal = computed(() => this.modeRows().reduce((s, r) => s + (r.amount || 0), 0));
   // Advance Adjustment rows cover invoices like any mode, but bring in no money.
   readonly advanceTotal = computed(() => this.modeRows()
-    .filter(r => r.details.modeKey === 'advance')
+    .filter(r => r.details.modeKey === ADVANCE_MODE_KEY)
     .reduce((s, r) => s + (r.amount || 0), 0));
   readonly receivedTotal = computed(() => this.modeTotal() - this.advanceTotal());
   readonly cashModeTotal = computed(() => this.modeRows()
@@ -425,9 +442,9 @@ export class PaymentReceiptVoucherComponent {
       const previousBalance = this.ledgerBalances()[p.id] || 0;
       // Previous: Math.max(0, previousBalance - allocated)
       const tds = !multi && this.mode() === 'pay' ? this.tdsAmount() : 0;
-      const advance = rows.filter(r => r.details.modeKey === 'advance').reduce((s, r) => s + (r.amount || 0), 0);
-      // Previous: Math.max(0, previousBalance - modeTotal - tds)
-      const remainingDue = Math.max(0, previousBalance - (modeTotal - advance) - tds);
+      // Previous: Math.max(0, previousBalance - (modeTotal - advance) - tds)
+      // modeTotal includes the advance rows: their JV credits the customer's ledger.
+      const remainingDue = Math.max(0, previousBalance - modeTotal - tds);
       const reference = multi ? Math.max(0, allocated - notes) : this.referenceTotal();
       return { id: p.id, name: this.partyName(p), previousBalance, allocated, remainingDue, notes, reference, modeTotal, cashTotal, diff: modeTotal - reference };
     });
@@ -907,9 +924,15 @@ export class PaymentReceiptVoucherComponent {
     this.modeRows.update(rows => rows.map((r, i) => {
       if (i !== idx) return r;
       // Picking an advance: don't ask for more than is left on it.
-      if (details.modeKey === 'advance' && details.advanceNo && details.advanceNo !== r.details.advanceNo) {
+      if (details.modeKey === ADVANCE_MODE_KEY && details.advanceNo && details.advanceNo !== r.details.advanceNo) {
         const left = this.advanceLeft(this.rowParty(r), details.advanceNo);
-        return { ...r, details, amount: Math.min(r.amount || left, left) };
+        // Previous: return { ...r, details, amount: Math.min(r.amount || left, left) };
+        // (switching to a second advance kept the first advance's amount)
+        // An amount that was filled in from the previous advance follows the new
+        // one; an amount the user typed is kept, capped at what is left.
+        const prevLeft = r.details.advanceNo ? this.advanceLeft(this.rowParty(r), r.details.advanceNo) : 0;
+        const autoFilled = !r.amount || (prevLeft > 0 && r.amount === prevLeft);
+        return { ...r, details, amount: autoFilled ? left : Math.min(r.amount, left) };
       }
       return { ...r, details };
     }));
@@ -923,9 +946,13 @@ export class PaymentReceiptVoucherComponent {
     return (partyId != null ? this.advanceOptionsByParty()[partyId] : undefined) ?? NO_BANK_OPTIONS;
   }
 
-  private advanceLeft(partyId: number | null, sourceNo: string): number {
-    if (partyId == null) return 0;
-    return this.customerAdvances()[partyId]?.find(a => a.source_no === sourceNo)?.available ?? 0;
+  private findAdvance(partyId: number | null, key: string): CustomerAdvance | undefined {
+    if (partyId == null) return undefined;
+    return this.customerAdvances()[partyId]?.find(a => advanceKey(a) === key);
+  }
+
+  private advanceLeft(partyId: number | null, key: string): number {
+    return this.findAdvance(partyId, key)?.available ?? 0;
   }
 
   private loadBankDetails(bankId: any): void {
@@ -1077,7 +1104,7 @@ export class PaymentReceiptVoucherComponent {
       })
       // Advances used on a Customer Receipt print as their own mode.
       // Previous: .concat((v.advances || []).map(a => `ADVANCE ADJUSTMENT (Ref: ${a.source_no})`))
-      .concat((v.advances || []).map(a => `ADVANCE ADJUSTMENT (Ref: ${a.source_no}${a.jv_no ? `, JV: ${a.jv_no}` : ''})`))
+      .concat((v.advances || []).map(a => `ADVANCE ADJUSTMENT (Ref: ${a.source_no}${a.ledger_name ? `, ${a.ledger_name}` : ''}${a.jv_no ? `, JV: ${a.jv_no}` : ''})`))
       .join(', ');
     const advanceAdjusted = (v.advances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
     const cheque = this.chequeDetails(v);
@@ -1300,16 +1327,22 @@ export class PaymentReceiptVoucherComponent {
       this.notifyError(`Select the ${this.partyLabel().toLowerCase()} for each ${this.mode() === 'pay' ? 'payment' : 'receipt'} mode.`);
       return;
     }
-    const advanceRows = activeModeRows.filter(r => r.details.modeKey === 'advance');
+    const advanceRows = activeModeRows.filter(r => r.details.modeKey === ADVANCE_MODE_KEY);
     const pickedTwice = advanceRows.find((r, i) => advanceRows.findIndex(o => o.details.advanceNo === r.details.advanceNo) !== i);
     if (pickedTwice) {
-      this.notifyError(`Advance ${pickedTwice.details.advanceNo} is picked in two rows. Use one row per advance.`);
+      const twice = this.findAdvance(this.rowParty(pickedTwice), pickedTwice.details.advanceNo);
+      this.notifyError(`Advance ${twice?.source_no ?? ''} is picked in two rows. Use one row per advance.`);
+      return;
+    }
+    // A row whose advance is no longer in the list (refreshed / used elsewhere).
+    if (advanceRows.some(r => !this.findAdvance(this.rowParty(r), r.details.advanceNo))) {
+      this.notifyError('A picked advance is no longer available. Pick it again.');
       return;
     }
     // An advance only pays invoices; adjusting more would leave it on account again.
     const overAdjusted = this.partySummaries().find(s => {
       const adv = advanceRows.filter(r => this.rowParty(r) === s.id).reduce((t, r) => t + r.amount, 0);
-      return adv > Math.max(0, s.allocated - s.notes) + 0.5;
+      return adv > Math.max(0, s.allocated - s.notes) + ADVANCE_OVER_INVOICE_TOLERANCE;
     });
     if (overAdjusted) {
       this.notifyError(`Advance adjusted is more than the invoices allocated${multi ? ` for ${overAdjusted.name}` : ''}. Reduce the advance amount.`);
@@ -1320,13 +1353,23 @@ export class PaymentReceiptVoucherComponent {
     // notes and modes. Parties with nothing entered are skipped.
     const summaries = new Map(this.partySummaries().map(s => [s.id, s]));
     const drafts = parties.map(party => {
-      const allocations = this.outstandingInvoices()
-        .filter(inv => this.partyOfInvoice(inv.invoice_id) === party.id && this.isSelected(inv) && this.allocFor(inv) > 0)
+      const selectedInvoices = this.outstandingInvoices()
+        .filter(inv => this.partyOfInvoice(inv.invoice_id) === party.id && this.isSelected(inv) && this.allocFor(inv) > 0);
+      // Previous: allocatedAmount: this.allocFor(inv) for every ticked invoice, even when the
+      // receipt brought in less -- a 1,81,800 invoice with an 11,800 advance was saved as fully
+      // paid and dropped off the list. Customer Receipt now allocates only what was received:
+      // the short amount stays due on the newest invoices, so they still show their balance.
+      // (no mode at all is left to the "Add at least one receipt mode" check below)
+      const hasMode = activeModeRows.some(r => this.rowParty(r) === party.id);
+      const receiptShort = this.mode() === 'receipt' && hasMode ? this.receiptShortFor(party.id, multi) : 0;
+      const allocated = this.trimAllocations(selectedInvoices, receiptShort);
+      const allocations = selectedInvoices
+        .filter(inv => (allocated.get(inv.invoice_id) ?? 0) > 0)
         .map(inv => ({
           invoiceType: this.invoiceTypeKey(),
           invoiceId: inv.invoice_id,
           invoiceNumber: inv.invoice_number,
-          allocatedAmount: this.allocFor(inv)
+          allocatedAmount: allocated.get(inv.invoice_id)!
         }));
       const noteAllocations = this.availableNotes()
         .filter(n => this.partyOfNote(n.note_id) === party.id && this.isNoteSelected(n) && this.noteApplyFor(n) > 0)
@@ -1340,11 +1383,15 @@ export class PaymentReceiptVoucherComponent {
       // Previous: const modes = rows.map(r => ({ modeKey: r.details.modeKey, amount: r.amount, refJson: this.buildRefJson(r.details) }));
       // Advance rows are not money in, so they go separately and are never posted to Accounts.
       const modes = rows
-        .filter(r => r.details.modeKey !== 'advance')
+        .filter(r => r.details.modeKey !== ADVANCE_MODE_KEY)
         .map(r => ({ modeKey: r.details.modeKey, amount: r.amount, refJson: this.buildRefJson(r.details) }));
+      // Previous: .map(r => ({ sourceNo: r.details.advanceNo, amount: r.amount }));
+      // receipt no + ledger come from the advance the API sent, not from the dropdown id
       const advances = rows
-        .filter(r => r.details.modeKey === 'advance')
-        .map(r => ({ sourceNo: r.details.advanceNo, amount: r.amount }));
+        .filter(r => r.details.modeKey === ADVANCE_MODE_KEY)
+        .map(r => ({ adv: this.findAdvance(this.rowParty(r), r.details.advanceNo), amount: r.amount }))
+        .filter((x): x is { adv: CustomerAdvance; amount: number } => !!x.adv)
+        .map(x => ({ sourceNo: x.adv.source_no, accountId: x.adv.account_id, amount: x.amount }));
       return { party, allocations, noteAllocations, modes, advances, reference: summaries.get(party.id)?.reference ?? 0, modeTotal: rows.reduce((s, r) => s + r.amount, 0) };
     }).filter(d => d.allocations.length || d.noteAllocations.length || d.modes.length || d.advances.length);
 
@@ -1373,6 +1420,30 @@ export class PaymentReceiptVoucherComponent {
     this.postDrafts(drafts, 0, []);
   }
 
+  // How much less this customer's modes (cash / bank / advance) bring in than the
+  // invoices ticked for them. Under 50 paise is rounding, not short.
+  private receiptShortFor(partyId: number, multi: boolean): number {
+    const short = multi
+      ? -(this.partySummaries().find(s => s.id === partyId)?.diff ?? 0)
+      : -this.modeDiff();
+    return short >= 0.5 ? Math.round(short * 100) / 100 : 0;
+  }
+
+  // Allocation per invoice once the short amount is taken off, newest invoice
+  // first, so the oldest invoices are the ones settled.
+  private trimAllocations(invoices: OutstandingInvoice[], short: number): Map<number, number> {
+    const out = new Map(invoices.map(inv => [inv.invoice_id, this.allocFor(inv)] as [number, number]));
+    const when = (inv: OutstandingInvoice) => new Date(inv.invoice_date || inv.due_date || '').getTime() || 0;
+    let left = short;
+    for (const inv of [...invoices].sort((a, b) => when(b) - when(a) || b.invoice_id - a.invoice_id)) {
+      if (left <= 0) break;
+      const cut = Math.min(left, out.get(inv.invoice_id) ?? 0);
+      out.set(inv.invoice_id, Math.round(((out.get(inv.invoice_id) ?? 0) - cut) * 100) / 100);
+      left = Math.round((left - cut) * 100) / 100;
+    }
+    return out;
+  }
+
   private singleSavedMessage(voucherNo: string, party: VendorItem | CustomerItem, advance: number, jvNos: string[] = []): string {
     const who = this.partyName(party);
     // Previous: `${voucherNo} for ${this.fmt(this.netAmount())} posted successfully against ${who}.`
@@ -1386,7 +1457,7 @@ export class PaymentReceiptVoucherComponent {
   // Posts the per-party vouchers one after another so voucher numbers come out
   // in order; stops at the first failure and reports what was already posted.
   private postDrafts(
-    drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; amount: number }[]; modeTotal: number }[],
+    drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; accountId?: number; amount: number }[]; modeTotal: number }[],
     index: number,
     posted: string[]
   ): void {

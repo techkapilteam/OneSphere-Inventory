@@ -47,7 +47,8 @@
       }
     </div>
     <!-- Previous: <div class="pms-advance-note">No new entry in Accounts — this amount was already received.</div> -->
-    <div class="pms-advance-note">On save a JV is posted in Accounts: Dr ADVANCES / Cr Sundry Debtors (this customer).</div>
+    <!-- Previous: <div class="pms-advance-note">On save a JV is posted in Accounts: Dr ADVANCES / Cr Sundry Debtors (this customer).</div> -->
+    <div class="pms-advance-note">On save a JV is posted in Accounts: Dr {{ selectedAdvance?.summary || 'the advance ledger picked' }} / Cr this customer's ledger.</div>
   </div>
   }
 

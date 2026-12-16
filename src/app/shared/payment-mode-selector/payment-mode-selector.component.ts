@@ -78,6 +78,8 @@ export interface PaymentModeOption {
   isPrimary?: boolean;
   /** Advance list only -- amount still left to adjust on that receipt. */
   available?: number;
+  /** Advance list only -- short text shown on the row once picked (label minus the amount). */
+  summary?: string;
 }
 
 export interface PaymentModeSelectorValue {
@@ -568,7 +570,12 @@ export class PaymentModeSelectorComponent implements OnChanges {
 
   private buildSummary(mode: PaymentTopMode, sub: PaymentBankSubType | null): string {
     if (mode === 'CASH') return 'Cash';
-    if (mode === 'ADVANCE') return `Advance Adjustment · ${this.advanceNo() || '—'}`;
+    // Previous: `Advance Adjustment · ${this.advanceNo() || '—'}`
+    // Previous: this.selectedAdvance?.label?.split(' · Available')[0]
+    if (mode === 'ADVANCE') {
+      const picked = this.selectedAdvance?.summary || this.selectedAdvance?.label;
+      return `Advance Adjustment · ${picked || '—'}`;
+    }
     if (!sub) return 'Bank';
     const bankLabel = this.bankName() || '—';
     switch (sub) {

@@ -80,6 +80,11 @@ export interface CustomerAdvance {
   received: number;
   adjusted: number;
   available: number;
+  /** The ADVANCES ledger in Accounts (its name may differ from the customer). */
+  account_id?: number;
+  ledger_name?: string;
+  /** Ledger named like the customer — listed first. */
+  same_name?: boolean;
 }
 
 /** Advance used on a saved Customer Receipt. */
@@ -89,6 +94,8 @@ export interface PaymentVoucherAdvance {
   amount: number;
   /** Adjustment JV in Accounts (Dr ADVANCES / Cr Sundry Debtors). */
   jv_no?: string;
+  /** The ADVANCES ledger it came from. */
+  ledger_name?: string;
 }
 
 export interface PaymentVoucherAccountOption {
@@ -337,7 +344,8 @@ export class PaymentsService {
         source_no: a?.sourceNo ?? a?.source_no ?? '',
         source_date: a?.sourceDate ?? a?.source_date,
         amount: Number(a?.amount ?? 0),
-        jv_no: a?.jvNo ?? a?.jv_no ?? undefined
+        jv_no: a?.jvNo ?? a?.jv_no ?? undefined,
+        ledger_name: a?.ledgerName ?? a?.ledger_name ?? undefined
       }))
     };
   }
@@ -350,7 +358,10 @@ export class PaymentsService {
       particulars: r?.particulars,
       received: Number(r?.received ?? 0),
       adjusted: Number(r?.adjusted ?? 0),
-      available: Number(r?.available ?? 0)
+      available: Number(r?.available ?? 0),
+      account_id: r?.accountId ?? r?.account_id ?? undefined,
+      ledger_name: r?.ledgerName ?? r?.ledger_name ?? undefined,
+      same_name: !!(r?.sameName ?? r?.same_name)
     };
   }
 
@@ -501,7 +512,7 @@ export class PaymentsService {
     tcsPercentage?: number | null;
     allocations: { invoiceType: string; invoiceId: number; invoiceNumber?: string; allocatedAmount: number }[];
     modes: { modeKey: string; amount: number; refJson?: Record<string, string> }[];
-    advances?: { sourceNo: string; amount: number }[];
+    advances?: { sourceNo: string; accountId?: number; amount: number }[];
   }): Observable<ApiResponse<any>> {
     return this.http.post<ApiResponse<any>>(this.url('vouchers'), payload, { headers: this.headers() }).pipe(
       map(res => ({ ...res, data: res.data ? this.normVoucher(res.data) : undefined }))
