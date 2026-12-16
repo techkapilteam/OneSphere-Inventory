@@ -1,0 +1,202 @@
+<div class="module-page inventory-page">
+  <div class="inventory-shell">
+
+    <!-- ── Header ──────────────────────────────────────────────────────── -->
+    <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+    <!-- ── Form card ────────────────────────────────────────────────────── -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>{{ editingId() ? 'Edit Charge Type' : 'New Charge Type' }}</h3>
+          <p>Transport, Packing, Installation ... charges added on Sales and Purchase Invoices, and the ledgers they post to.</p>
+        </div>
+        @if (editingId()) {
+          <span class="erp-badge badge-warning"><i class="pi pi-pencil"></i> Editing {{ editingRow()?.code }}</span>
+        }
+      </div>
+
+      @if (!canCreate() && !editingId()) {
+        <div class="inventory-info-note" style="margin-bottom:12px;">
+          <i class="pi pi-lock"></i> You can view charge types. Adding or editing needs permission from your company admin.
+        </div>
+      }
+
+      <div class="inventory-form-grid inventory-config-grid">
+        <!-- Name -->
+        <div class="erp-form-group">
+          <label class="erp-label">Charge Name <span class="text-danger">*</span></label>
+          <input class="erp-input" type="text" [ngModel]="name()" (ngModelChange)="onNameChange($event)"
+            placeholder="e.g. Packing Charges" maxlength="100" />
+          @if (editingRow()) {
+            <span class="erp-label-hint">Code: {{ editingRow()!.code }} (cannot change)</span>
+          }
+        </div>
+
+        <!-- Use on -->
+        <div class="erp-form-group">
+          <label class="erp-label">Use On <span class="text-danger">*</span></label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="useOnOptions"
+            bindLabel="label" bindValue="value" [clearable]="false" [searchable]="false"
+            [ngModel]="useOn()" (ngModelChange)="useOn.set($event)">
+          </ng-select>
+        </div>
+
+        <!-- SAC -->
+        <div class="erp-form-group">
+          <label class="erp-label">SAC <span class="erp-label-hint">optional, starts with 99</span></label>
+          <input class="erp-input" type="text" [ngModel]="sacCode()" (ngModelChange)="onSacChange($event)"
+            placeholder="e.g. 9965 (transport)" />
+        </div>
+
+        <!-- GST rule -->
+        <div class="erp-form-group">
+          <label class="erp-label">GST</label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="gstRuleOptions"
+            bindLabel="label" bindValue="value" [clearable]="false" [searchable]="false"
+            [ngModel]="gstRule()" (ngModelChange)="gstRule.set($event)">
+          </ng-select>
+        </div>
+
+        @if (gstRule() === 'fixed') {
+          <div class="erp-form-group">
+            <label class="erp-label">GST Rate %</label>
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="gstRateOptions"
+              [clearable]="false" [searchable]="false" [ngModel]="gstRate()" (ngModelChange)="gstRate.set($event)">
+            </ng-select>
+          </div>
+        }
+
+        <!-- Status -->
+        <div class="erp-form-group">
+          <label class="erp-label">Status</label>
+          <label class="inventory-labeled-switch status">
+            <input type="checkbox" [checked]="status() === 'active'"
+              (change)="status.set($any($event.target).checked ? 'active' : 'inactive')" />
+            <span class="inventory-switch-track">
+              <span class="switch-text switch-on">Active</span>
+              <span class="switch-text switch-off">Inactive</span>
+            </span>
+          </label>
+        </div>
+
+        <!-- Sales ledger -->
+        @if (showSales()) {
+          <div class="erp-form-group span-2">
+            <label class="erp-label">Sales Ledger <span class="erp-label-hint">INCOME › DIRECT INCOMES ›</span></label>
+            <input class="erp-input" type="text" [ngModel]="salesLedger()" (ngModelChange)="onSalesLedgerChange($event)"
+              [readonly]="salesLocked()" placeholder="e.g. PACKING CHARGES RECOVERED" maxlength="100" />
+            @if (salesLocked()) {
+              <span class="erp-label-hint"><i class="pi pi-lock"></i> Linked to this ledger in Accounts (already posted). Rename it in Accounts.</span>
+            }
+          </div>
+        }
+
+        <!-- Purchase ledger -->
+        @if (showPurchase()) {
+          <div class="erp-form-group span-2">
+            <label class="erp-label">Purchase Ledger <span class="erp-label-hint">EXPENSES › DIRECT EXPENSES ›</span></label>
+            <input class="erp-input" type="text" [ngModel]="purchaseLedger()" (ngModelChange)="onPurchaseLedgerChange($event)"
+              [readonly]="purchaseLocked()" placeholder="e.g. PACKING CHARGES ON PURCHASE" maxlength="100" />
+            @if (purchaseLocked()) {
+              <span class="erp-label-hint"><i class="pi pi-lock"></i> Linked to this ledger in Accounts (already posted). Rename it in Accounts.</span>
+            }
+          </div>
+        }
+      </div>
+
+      @if (saveError()) {
+        <div class="inventory-save-msg save-err" style="margin-top:12px;">
+          <i class="pi pi-times-circle"></i> {{ saveError() }}
+        </div>
+      }
+      <div class="inventory-form-actions">
+        <button type="button" class="erp-btn btn-white" (click)="clearForm()">
+          <i class="pi pi-refresh"></i> Clear
+        </button>
+        <button type="button" class="erp-btn btn-primary" [disabled]="saving() || !canSave()" (click)="save()">
+          @if (saving()) { <i class="pi pi-spin pi-spinner"></i> Saving… }
+          @else { <i class="pi" [class.pi-plus]="!editingId()" [class.pi-check]="!!editingId()"></i> {{ editingId() ? 'Update' : 'Add' }} }
+        </button>
+      </div>
+    </section>
+
+    @if (saveMsg()) {
+      <div class="inventory-save-msg save-ok" style="margin: 0 0 16px 0;">
+        <i class="pi pi-check-circle"></i> {{ saveMsg() }}
+      </div>
+    }
+
+    <!-- ── List ─────────────────────────────────────────────────────────── -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>Charge Types</h3>
+          <p>Inactive charges are hidden from the invoice dropdowns. Old invoices keep them.</p>
+        </div>
+        <input class="erp-input inventory-grid-search" type="text" placeholder="Search"
+          [ngModel]="search()" (ngModelChange)="search.set($event)" style="max-width:220px;" />
+      </div>
+      @if (loading()) {
+        <div class="inventory-loading"><i class="pi pi-spin pi-spinner"></i> Loading…</div>
+      } @else if (!visibleRows().length) {
+        <div class="inventory-empty-state"><i class="pi pi-inbox"></i> No charge types found.</div>
+      } @else {
+        <div class="tbl-wrap">
+          <table class="erp-table compact">
+            <thead>
+              <tr>
+                <th>Charge</th>
+                <th>Code</th>
+                <th>Use On</th>
+                <th>SAC</th>
+                <th>GST</th>
+                <th>Sales Ledger</th>
+                <th>Purchase Ledger</th>
+                <th class="text-right">Used In</th>
+                <th>Status</th>
+                <th class="text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of visibleRows(); track r.id) {
+                <tr>
+                  <td><strong>{{ r.name }}</strong></td>
+                  <td><span class="erp-badge badge-info">{{ r.code }}</span></td>
+                  <td>{{ useOnLabel(r.useOn) }}</td>
+                  <td>{{ r.sacCode || '-' }}</td>
+                  <td>{{ gstLabel(r) }}</td>
+                  <td>
+                    @if (r.useOn !== 'purchase') {
+                      {{ r.salesLedger }} @if (r.salesLinked) { <i class="pi pi-lock" title="Linked in Accounts"></i> }
+                    } @else { - }
+                  </td>
+                  <td>
+                    @if (r.useOn !== 'sales') {
+                      {{ r.purchaseLedger }} @if (r.purchaseLinked) { <i class="pi pi-lock" title="Linked in Accounts"></i> }
+                    } @else { - }
+                  </td>
+                  <td class="text-right" [title]="r.usedDrafts ? r.usedDrafts + ' draft(s) too' : ''">
+                    {{ r.usedPosted }} invoice(s)
+                  </td>
+                  <td>
+                    <span [class]="'erp-badge ' + (r.status === 'active' ? 'badge-success' : 'badge-neutral')">{{ r.status }}</span>
+                  </td>
+                  <td class="text-center">
+                    <div class="inventory-row-actions">
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit"
+                        [disabled]="!canUpdate()" (click)="editRow(r)">
+                        <i class="pi pi-pencil"></i>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+
+  </div>
+</div>

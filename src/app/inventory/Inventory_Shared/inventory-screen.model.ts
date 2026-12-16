@@ -533,6 +533,20 @@ export const branchMasterConfig: InventoryScreenConfig = {
   ]
 };
 
+
+
+export const chargeTypesMasterConfig: InventoryScreenConfig = {
+  key: 'chargeTypesMaster',
+  title: 'Charge Types Master',
+  subtitle: 'Transport, packing and other charges on invoices, and the ledgers they post to',
+  kind: 'master',
+  icon: 'pi pi-plus-circle',
+  dependsOn: [{ name: 'Accounts ledgers', status: 'Ready' }],
+  outputImpact: 'Charges offered on Sales and Purchase Invoices; each posts to its own ledger under Direct Incomes / Direct Expenses.',
+  screenMode: 'Master'
+};
+
+
 export const warehouseLocationMasterConfig: InventoryScreenConfig = {
   key: 'warehouseMaster',
   title: 'Warehouse Setup',
@@ -1404,7 +1418,7 @@ export const purchaseInvoiceConfig = transaction(
     lineColumns: ['Product', 'Variant', 'Attribute', 'UOM', 'Qty', 'Accepted Qty', 'Rate', 'MRP', 'Selling Price', 'Disc %', 'GST', 'Batch No', 'Serial No', 'Expiry Date', 'Amount'],
     lineRows: [],
     // Previous: columns: ['PI No', 'PI Date', 'Vendor', 'Warehouse / Branch', 'GRN Ref', 'Amount', 'Due Date', 'Status'],
-    columns: ['PI No', 'PI Date', 'Vendor', 'Warehouse / Branch', 'GRN Ref', 'Transport Charges', 'Amount', 'Due Date', 'Status'],
+    columns: ['PI No', 'PI Date', 'Vendor', 'Warehouse / Branch', 'GRN Ref', 'Charges', 'Amount', 'Due Date', 'Status'],
     rows: []
   }
 );

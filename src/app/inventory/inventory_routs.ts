@@ -148,6 +148,12 @@ export const inventoryRoutes: Routes = [
           .then(m => m.InventoryPaymentTermsMasterComponent)
       },
       {
+        path: 'charge-types-master',
+        canActivate: [screenPermissionGuard('INV_M_CHARGE_TYPES')],
+        loadComponent: () => import('./Inventory_Masters/charge-types-master/charge-types-master')
+          .then(m => m.InventoryChargeTypesMasterComponent)
+      },
+      {
         path: 'customer-master',
         canActivate: [screenPermissionGuard('INV_M_CUSTOMER')],
         loadComponent: () => import('./Inventory_Masters/customer-master/customer-master')

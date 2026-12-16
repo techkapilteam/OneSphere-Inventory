@@ -343,6 +343,16 @@ const DC_PINCODE_FALLBACK: Record<string, { state: string; district: string; cit
   '600001': { state: 'Tamil Nadu', district: 'Chennai', city: 'Chennai', area: 'George Town' }
 };
 
+// 338: Sales Invoice charges
+export interface SiChargeType {
+  id: number; code: string; name: string; sacCode: string | null;
+  gstRule: 'highest' | 'fixed'; gstRate: number;
+}
+export interface SiChargeRow {
+  chargeTypeId: number | null; amount: number | null;
+  gstRate: number | null; gstEdited: boolean; remarks: string;
+}
+
 @Component({
   selector: 'app-inventory-screen-shell',
   standalone: true,
@@ -827,6 +837,204 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         // 328: Purchase Return line: the PI line it takes back
     piItemId?: number | null;
   }>>({});
+
+    // ---------------------------------------------------------------- 338
+  // Sales Invoice charges (Transport, Other ...). Each charge carries GST:
+  // by default the highest GST % of the invoice lines (a charge follows the
+  // goods it goes with), or the charge type's fixed %; the user can change it.
+  readonly siChargeTypes = signal<SiChargeType[]>([]);
+  readonly siCharges = signal<SiChargeRow[]>([]);
+  readonly siGstRateOptions = [0, 5, 12, 18, 28, 40];
+
+  protected normalizeChargeType(r: any): SiChargeType {
+    return {
+      id: Number(r?.id),
+      code: String(r?.charge_code ?? r?.chargeCode ?? ''),
+      name: String(r?.charge_name ?? r?.chargeName ?? ''),
+      sacCode: (r?.sac_code ?? r?.sacCode) || null,
+      gstRule: (r?.gst_rule ?? r?.gstRule) === 'fixed' ? 'fixed' : 'highest',
+      gstRate: Number(r?.gst_rate ?? r?.gstRate ?? 0) || 0
+    };
+  }
+
+  siChargeType(id: number | null): SiChargeType | undefined {
+    return this.siChargeTypes().find(t => t.id === id);
+  }
+
+  
+  /** Highest GST % among the invoice lines. */
+  siHighestLineGstRate(): number {
+    let max = 0;
+    this.directEntryLineRows().forEach((row, i) => {
+      const p = this.transactionLineAmountPreview(row, i);
+      if (p) max = Math.max(max, Number(p.gstPct) || 0);
+    });
+    return max;
+  }
+
+  siChargeRate(row: SiChargeRow): number {
+    if (row.gstEdited && row.gstRate !== null) return Number(row.gstRate) || 0;
+    const t = this.siChargeType(row.chargeTypeId);
+    return t?.gstRule === 'fixed' ? t.gstRate : this.siHighestLineGstRate();
+  }
+
+  siChargeTax(row: SiChargeRow): number {
+    return Math.round((Number(row.amount) || 0) * this.siChargeRate(row)) / 100;
+  }
+
+  siChargeLineTotal(row: SiChargeRow): number {
+    return Math.round(((Number(row.amount) || 0) + this.siChargeTax(row)) * 100) / 100;
+  }
+
+  siChargesTotals(): { amount: number; tax: number } {
+    return this.siCharges().reduce((acc, r) => {
+      const amount = Number(r.amount) || 0;
+      if (amount <= 0) return acc;
+      return { amount: acc.amount + amount, tax: acc.tax + this.siChargeTax(r) };
+    }, { amount: 0, tax: 0 });
+  }
+
+  siChargesFooterText(): string {
+    const t = this.siChargesTotals();
+    const n = Math.round((t.amount + t.tax) * 100) / 100;
+    return `Rs. ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  addSiCharge(): void {
+    this.siCharges.update(rows => [...rows, { chargeTypeId: null, amount: null, gstRate: null, gstEdited: false, remarks: '' }]);
+  }
+  removeSiCharge(index: number): void {
+    this.siCharges.update(rows => rows.filter((_, i) => i !== index));
+  }
+  setSiChargeType(index: number, id: number | null): void {
+    // a new charge type takes its own GST rule again
+    this.siCharges.update(rows => rows.map((r, i) => i === index ? { ...r, chargeTypeId: id, gstEdited: false, gstRate: null } : r));
+  }
+  setSiChargeAmount(index: number, value: any): void {
+    const n = value === '' || value === null || value === undefined ? null : Number(value);
+    this.siCharges.update(rows => rows.map((r, i) => i === index ? { ...r, amount: n } : r));
+  }
+  setSiChargeGst(index: number, value: any): void {
+    this.siCharges.update(rows => rows.map((r, i) => i === index ? { ...r, gstRate: Number(value) || 0, gstEdited: true } : r));
+  }
+
+  /** Sent with the Sales Invoice save (always the full list). */
+  protected siChargesPayload(): any[] {
+    return this.siCharges()
+      .filter(r => (Number(r.amount) || 0) > 0)
+      .map(r => ({
+        charge_type_id: r.chargeTypeId,          // empty -> the server says "Select the charge"
+        amount: Number(r.amount) || 0,
+        gst_rate: this.siChargeRate(r),           // what the user sees is what is saved
+        remarks: r.remarks || null
+      }));
+  }
+
+  /** Charges of a saved invoice -> rows of the Charges section (Edit). */
+  protected siChargeRowsFromRecord(record: any): SiChargeRow[] {
+    return (record?.charges || []).map((c: any) => ({
+      chargeTypeId: Number(c?.charge_type_id ?? c?.chargeTypeId) || null,
+      amount: Number(c?.amount) || 0,
+      gstRate: Number(c?.gst_rate ?? c?.gstRate ?? 0) || 0,
+      gstEdited: true,                            // keep the saved rate
+      remarks: c?.remarks || ''
+    }));
+  }
+
+  /** Charges of a saved invoice for the print. */
+  protected siRecordCharges(record: any): Array<{ name: string; sac: string; amount: number; rate: number; tax: number; total: number }> {
+    return (record?.charges || []).map((c: any) => {
+      const amount = Number(c?.amount) || 0;
+      const tax = Number(c?.tax_amount ?? c?.taxAmount ?? 0) || 0;
+      return {
+        name: String(c?.charge_name ?? c?.chargeName ?? 'Charges'),
+        sac: String(c?.sac_code ?? c?.sacCode ?? ''),
+        amount,
+        rate: Number(c?.gst_rate ?? c?.gstRate ?? 0) || 0,
+        tax,
+        total: Number(c?.total_amount ?? c?.totalAmount ?? 0) || amount + tax
+      };
+    });
+  }
+
+  /** A plain service (installation ...): not a bundle. */
+  protected siIsPlainServiceProduct(p: any): boolean {
+    
+    if (!p) return false;
+    const nature = String(p.product_nature_name ?? p.productNatureName ?? '');
+    if (p.is_bundle ?? p.isBundle ?? /bundle/i.test(nature)) return false;
+    const svc = p.is_service ?? p.isService;
+    if (svc !== undefined && svc !== null) return !!svc;
+    return /^service$/i.test(nature || String(p.product_type ?? p.productType ?? ''));
+  }
+
+    /** 338: charges of an invoice in the list's expanded row (empty when none). */
+  siExpandedCharges(row: string[]) {
+    // 342: also used by the Purchase Invoice list
+    if (this.config?.key !== 'salesInvoice' && this.config?.key !== 'purchaseInvoice') return [];
+    return this.siRecordCharges(this.findRecordByRow(row));
+  }
+
+  siExpandedInvoiceTotal(row: string[]): number {
+    const record = this.findRecordByRow(row);
+    if (!record) return 0;
+    // 342: PI uses its own financials (B7 already adds the charges)
+    return this.config?.key === 'purchaseInvoice'
+      ? this.purchaseInvoiceFinancials(record).total
+      : this.salesInvoiceFinancials(record).total;
+  }
+
+
+    /** Lines a Sales Invoice would get from this SO / DC group (picker expansion). */
+  siRefGroupItems(g: any): Array<{ from: string; item: any; qty: number }> {
+    const out: Array<{ from: string; item: any; qty: number }> = [];
+    if (g?.kind === 'dcs' || g?.kind === 'dc') {
+      for (const d of g.dcs || []) {
+        for (const it of d.items || []) {
+          out.push({ from: d.doc_number, item: it, qty: Number(it?.remaining_qty ?? it?.dispatch_qty ?? 0) || 0 });
+        }
+      }
+      // 338: the SO's service lines come from the SO itself
+      for (const it of g.soDoc?.items || []) {
+        if (!(it?.is_bundle ?? it?.isBundle) && Number(it?.remaining_qty ?? 0) > 0
+            && this.siIsPlainServiceProduct(this.findProductForReferenceItem(it, String(it?.product_name || '')))) {
+          out.push({ from: `${g.soNumber} (service)`, item: it, qty: Number(it.remaining_qty) || 0 });
+        }
+      }
+    } else {
+      for (const it of g?.soDoc?.items || []) {
+        out.push({ from: g.soNumber, item: it, qty: Number(it?.remaining_qty ?? it?.qty ?? 0) || 0 });
+      }
+    }
+    return out;
+  }
+
+    /**
+   * Fill the Delivery Address boxes from the customer, like the Yes switch.
+   * keepSaved = true (reopened draft): the invoice's saved address / state / ship choice stay.
+   * keepSaved = false (an SO / DC was picked): the picked customer's address replaces it.
+   * Not when the user switched Delivery Address to No.
+   */
+  protected siFillDeliveryFromCustomer(keepSaved: boolean): void {
+    if (this.deliveryAddressOverride() === false) return;
+    const v = this.formValues();
+    const customer = this.findCustomerBySelection(v['customer'])
+      || this.customerForRecord({ customer_id: v['customerId'], customer_name: v['customer'] });
+    if (!customer) return;
+    const fromCustomer: Record<string, any> = this.deliveryFromCustomer(customer);
+    this.formValues.update(cur => keepSaved
+      ? {
+          ...cur, ...fromCustomer,
+          deliveryAddress: cur['deliveryAddress'] || fromCustomer['deliveryAddress'] || '',
+          deliveryState: cur['deliveryState'] || fromCustomer['deliveryState'] || '',
+          shipSameAsDelivery: cur['shipSameAsDelivery'],
+          shipAddress: cur['shipAddress'],
+          shipState: cur['shipState']
+        }
+      : { ...cur, ...fromCustomer });
+  }
+
+  // ---------------------------------------------------------------- /338
   // Serial number tracking (per-unit picker) — finalized list of serial
   // numbers per line, entered (capture) or picked (select) via the popup.
   // Separate from lineSerialValueMap above, which drives the unrelated
@@ -906,6 +1114,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   private readonly allAttributeObjects = signal<AttributeItem[]>([]);
   private readonly loadedAttributeObjects = signal<AttributeItem[]>([]);
   private readonly loadedAttributeReady = signal(false);
+  readonly dcRefInfoOpen = signal(false);   // DC: the ⓘ panel beside Reference
 
   // Stable computed caches — only recomputed when attribute signals change, never on every CD cycle.
   private readonly _stableAttrNameOptions = computed((): string[] => {
@@ -8738,8 +8947,12 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const storedTaxable = Number(record?.subtotal ?? record?.subTotal ?? 0) || 0;
     const storedTax = Number(record?.tax_amount ?? record?.taxAmount ?? 0) || 0;
     const total = Number(record?.total_amount ?? record?.totalAmount ?? 0) || (computed.taxable + computed.tax);
-    const taxable = computed.taxable || storedTaxable;
-    const tax = computed.tax || storedTax;
+        // 342: charges on the vendor's bill are part of the taxable value and GST
+    const charges = this.siRecordCharges(record);
+    const chAmount = charges.reduce((s, c) => s + c.amount, 0);
+    const chTax = charges.reduce((s, c) => s + c.tax, 0);
+    const taxable = (computed.taxable || storedTaxable) + chAmount;
+    const tax = (computed.tax || storedTax) + chTax;
 
     const vendor = this.vendorForRecord(record);
     // const branch = this.ourBranchForRecord(record);
@@ -8749,7 +8962,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const isInterstate = !!this.isInterstateTransaction(origin.gstin, origin.state, vendorGstin, vendorState);
 
     return {
-      gross: computed.gross || taxable,
+      gross: (computed.gross || (taxable - chAmount)) + chAmount,
       discount: computed.discount,
       taxable,
       tax,
@@ -8796,21 +9009,22 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   private salesInvoiceFinancials(record: any): {
     gross: number; discount: number; taxable: number; tax: number; cgst: number; sgst: number; igst: number; isInterstate: boolean; total: number; roundOff: number;
   } {
-    const computed = this.documentFinancials(record?.items || []);
+    const lines = this.documentFinancials(record?.items || []);
+    // 338: charges (Transport, Other ...) are part of the invoice value and GST
+    const charges = this.siRecordCharges(record);
+    const chAmount = charges.reduce((s, c) => s + c.amount, 0);
+    const chTax = charges.reduce((s, c) => s + c.tax, 0);
+    const computed = {
+      gross: lines.gross + chAmount,
+      discount: lines.discount,
+      taxable: lines.taxable + chAmount,
+      tax: lines.tax + chTax
+    };
     // Stored whole-rupee round off (migration 275); 0 on older invoices.
     const roundOff = Number(record?.round_off ?? record?.roundOff ?? 0) || 0;
     // Previous: const total = computed.taxable + computed.tax;
     const total = computed.taxable + computed.tax + roundOff;
 
-    // const customer = this.customerForRecord(record);
-    // const branch = this.ourBranchForRecord(record);
-    // const customerGstin = record?.customer_gstin || record?.customerGstin || this.partyPrimaryGstin(customer);
-    // const customerState = this.partyPrimaryState(customer);
-    // const isInterstate = !!this.isInterstateTransaction(
-    //   branch?.gstin, branch?.state,
-    //   customerGstin, customerState,
-    //   record?.place_of_supply || record?.placeOfSupply || null
-    // );
     const customer = this.customerForRecord(record);
     const origin = this.ourGstOrigin(record);
     const customerGstin = record?.customer_gstin || record?.customerGstin || this.partyPrimaryGstin(customer);
@@ -8834,10 +9048,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     };
   }
 
-  // Previous: private purchaseInvoiceDocumentRows(record: any): string[][] {
-  private purchaseInvoiceDocumentRows(record: any, isInterstate = false): string[][] {
+    private purchaseInvoiceDocumentRows(record: any, isInterstate = false): string[][] {
     const splitGst = this.gstLineSplitter();
-    return (record?.items || []).map((item: any, index: number) => {
+    // 342: item rows first (unchanged), then one row per charge
+    const itemRows: string[][] = (record?.items || []).map((item: any, index: number) => {
       // Test point 39: line-wise Taxable Amt and CGST/SGST (or IGST) — same
       // saved-value-first / computed-fallback rule documentFinancials() uses,
       // so the columns add up to the summary.
@@ -8872,6 +9086,25 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         this.moneyValue(item?.amount ?? 0)
       ];
     });
+
+    // 342: each charge prints as its own line after the items (SAC, taxable, GST)
+    const chargeRows: string[][] = this.siRecordCharges(record).map((c, k) => [
+      String(itemRows.length + k + 1),     // S.No continues after the items
+      c.name,                              // Product / Service
+      c.sac,                               // HSN/SAC Code
+      '',                                  // Qty
+      '',                                  // UOM
+      '',                                  // Rate
+      '0',                                 // Disc %
+      String(c.rate),                      // GST %
+      this.moneyValue(c.amount),           // Taxable Amt
+      ...(isInterstate
+        ? [this.moneyValue(c.tax)]                                                             // IGST
+        : (({ cgst, sgst }) => [this.moneyValue(cgst), this.moneyValue(sgst)])(splitGst(c.tax))), // CGST, SGST
+      this.moneyValue(c.total)             // Amount
+    ]);
+
+    return [...itemRows, ...chargeRows];
   }
 
   // MRP / Selling Price print only when at least one line actually carries a
@@ -8954,7 +9187,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         ? [['IGST', this.moneyValue(totals.igst)]]
         : [['CGST', this.moneyValue(totals.cgst)], ['SGST', this.moneyValue(totals.sgst)]]),
       // Transport Charges (migration 277), between GST and Round off.
-      ['Transport charges', this.moneyValue(totals.transport)],
+      ...(totals.transport ? [['Transport charges', this.moneyValue(totals.transport)]] : []),
       ['Round off', this.moneyValue(totals.roundOff)]
     ];
     // Point 4: amount in words in small letters: "Rupees three hundred and fifty four only".
@@ -9065,6 +9298,31 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           .sort((a, b) => productName(a).localeCompare(productName(b), undefined, { sensitivity: 'base', numeric: true }))
           .map((row, index) => [String(index + 1), ...row.slice(1)])
       : builtRows;
+
+        // 338: each charge prints as its own line after the items (SAC, taxable, GST)
+    const chargeRows: string[][] = this.siRecordCharges(record).map((c, k) => {
+      const lineGst = isInterstate ? { cgst: c.tax, sgst: 0 } : splitGst(c.tax);
+      const halfRate = String(Math.round((c.rate / 2) * 100) / 100);
+      sum.gross += c.amount;
+      sum.taxable += c.amount;
+      sum.cgst += lineGst.cgst;
+      sum.sgst += lineGst.sgst;
+      sum.total += c.total;
+      return [
+        String(rows.length + k + 1),
+        c.name,
+        c.sac,
+        '', '',
+        this.moneyValue(c.amount),
+        this.moneyValue(0),
+        this.moneyValue(c.amount),
+        ...(isInterstate
+          ? [String(c.rate), this.moneyValue(lineGst.cgst)]
+          : [halfRate, this.moneyValue(lineGst.cgst), halfRate, this.moneyValue(lineGst.sgst)]),
+        this.moneyValue(c.total)
+      ];
+    });
+
     const totalRow = [
       'Total', '', '', '', '',
       this.moneyValue(sum.gross),
@@ -9075,7 +9333,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         : ['', this.moneyValue(sum.cgst), '', this.moneyValue(sum.sgst)]),
       this.moneyValue(sum.total)
     ];
-    return { rows, totalRow };
+    return { rows: [...rows, ...chargeRows], totalRow };
   }
 
   // One-off print-only rename (user request 2026-11-07): the product master
@@ -10211,6 +10469,25 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       const group = this.salesInvoiceRefGroups().find(g => g.label === selected);
       if (group) { this.selectSalesInvoiceGroup(group); return; }
     }
+
+        // Delivery Challan: clearing the Reference removes the picked SO / SI and its lines
+    // (before, only the box was emptied and the SO's lines stayed linked in the grid).
+    if (this.config?.key === 'deliveryChallan' && !selected) {
+      this.formValues.update(values => ({
+        ...values,
+        [field.key]: '',
+        soId: null, soNumber: '',
+        siId: null, siNumber: '',
+        referenceNo: ''
+      }));
+      this.entryLineRows.set([this.clearedEntryLineRow()]);
+      this.lineRefItemIdMap.set({});
+      this.lineSerialUnitsMap.set({});
+      this.boundReferenceLabels.set([]);
+      this.boundReferenceFields.set({});
+      return;
+    }
+
     // Customer is read-only on Sales Return (bound from the invoice), so
     // clearing the invoice must clear the customer it brought in too.
     if (this.config?.key === 'salesReturn' && !selected) {
@@ -12834,6 +13111,11 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       total += this.roundLineAmount(preview.total - preview.taxAmount) + this.roundLineAmount(preview.taxAmount);
     });
     if (key === 'purchaseInvoice') total += this.purchaseInvoiceTransportCharges();
+    // 338 / 342: Sales and Purchase Invoice charges and their GST
+    if (key === 'salesInvoice' || key === 'purchaseInvoice') {
+      const ch = this.siChargesTotals();
+      total += ch.amount + ch.tax;
+    }
     total = this.roundLineAmount(total);
     const grandTotal = Math.round(total);
     const roundOff = this.roundLineAmount(grandTotal - total);
@@ -16864,7 +17146,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   private salesReferenceItemsFor(doc: PurchaseRefDoc, key: string): any[] {
     const items = doc.items || [];
     if (key !== 'deliveryChallan' || this.referenceDocType(doc) !== 'SO') return items;
-    const goods = items.filter((i: any) => !(i?.is_bundle ?? i?.isBundle));
+    // 338: service lines (installation ...) are billed on the invoice, never dispatched
+    const goods = items.filter((i: any) => !(i?.is_bundle ?? i?.isBundle)
+      && !this.siIsPlainServiceProduct(this.findProductForReferenceItem(i, String(i?.product_name || ''))));
     const kit = (doc.kit_items || []).map((k: any) => ({
       id: null,                                            // not an SO line
       so_kit_item_id: k.so_kit_item_id ?? k.soKitItemId,
@@ -16914,6 +17198,14 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       // stock-posting risk — same reasoning documented on the secondary
       // picker above.
       const v = this.formValues();
+      // One Delivery Challan goes to one customer: several SOs / SIs may be combined,
+      // but only of the customer already on this DC.
+      const dcCustomerId = this.optionalNumber(v['customerId']);
+      if (dcCustomerId && doc.vendor_id && Number(doc.vendor_id) !== Number(dcCustomerId)) {
+        this.txSaveError.set(`${doc.doc_number} is for ${doc.party_name || 'another customer'}; this Delivery Challan is for ${v['customer'] || 'another customer'}. Make a separate Delivery Challan for it.`);
+        this.closePurchaseReferencePicker();
+        return;
+      }
       const customer = this.loadedCustomerObjects().find(item => Number(item.id) === Number(doc.vendor_id))
         || this.findCustomerBySelection(doc.party_name);
       patch['soId'] = v['soId'] ?? (docType === 'SI' ? null : doc.id);
@@ -17074,8 +17366,16 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
                   ? { siItemId: item?.id ?? null }
                   : key === 'salesInvoice' && docType === 'DC'
                     ? { dcItemId: item?.id ?? null, soItemId: item?.so_item_id ?? item?.soItemId ?? null }
-                    : { soItemId: item?.id ?? null })
-            };
+                    : { soItemId: item?.id ?? null }),
+              // 341: shown under Pending Qty on the DC (ordered / kit plan, and sent on earlier DCs)
+              ...(key === 'deliveryChallan' && docType === 'SO'
+                ? {
+                    orderedQty: Number(item?.qty ?? 0) || 0,
+                    sentEarlierQty: Number(item?.delivered_qty ?? item?.deliveredQty ?? 0) || 0,
+                    isKit: !!item?.so_kit_item_id
+                  }
+                : {})
+            } as any;
           });
           if (appendMode) {
             this.lineRefItemIdMap.update(map => ({ ...map, ...nextMap }));
@@ -17338,6 +17638,31 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.closePurchaseReferencePicker();
   }
 
+    /**
+   * 338: the Sales Order's service lines not invoiced yet (remaining_qty =
+   * qty - delivered - invoiced directly), linked by soItemId so the next
+   * invoice does not offer them again. The user can change the qty or
+   * remove the line.
+   */
+  private appendSoServiceLinesToSalesInvoice(so: any): void {
+    if (!so) return;
+    const items = (so.items || []).filter((i: any) =>
+      !(i?.is_bundle ?? i?.isBundle)
+      && Number(i?.remaining_qty ?? i?.remainingQty ?? 0) > 0
+      && this.siIsPlainServiceProduct(this.findProductForReferenceItem(i, String(i?.product_name || ''))));
+    if (!items.length) return;
+    const newRows = items.map((i: any) => this.referenceItemToLineRow(i, 'salesInvoice', so));
+    const keep = this.activeSalesLineRows().length ? this.entryLineRows() : [];
+    const start = keep.length;
+    this.entryLineRowsKey.set('salesInvoice');
+    this.entryLineRows.set([...keep, ...newRows]);
+    this.lineRefItemIdMap.update(map => {
+      const next: any = start ? { ...map } : {};
+      items.forEach((i: any, k: number) => { next[start + k] = { dcItemId: null, soItemId: i?.id ?? null }; });
+      return next;
+    });
+  }
+
     /** True when the invoice's lines came from Delivery Challans (not from an SO pick). */
   private salesInvoiceHasBoundDc(): boolean {
     const dcNumbers = new Set(this.transactionReferenceDocs()
@@ -17369,13 +17694,15 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       const key = `so:${so.id}`;
       if (groups.has(key)) { groups.get(key).soDoc = so; continue; }      // has DCs: billed through them
       const items: any[] = so.items || [];
+      if (!items.length) continue;   // 340: nothing left to bill
       const bundleLines = items.filter(i => i?.is_bundle ?? i?.isBundle);
       if (bundleLines.length) {
-        // already invoiced bundle with nothing else to bill: not offered
         const open = bundleLines.some(i => Number(i.invoiced_qty || 0) < Number(i.qty || 0));
         if (!open) continue;
         groups.set(key, { key, kind: 'bundle', soId: so.id, soNumber: so.doc_number, dcs: [], soDoc: so,
                           infoDcs: so.delivery_challans || [] });
+      } else if (((so as any).kit_items || []).length) {
+        continue;                     // 340: bundle job already invoiced: DC only, never on the invoice again
       } else {
         groups.set(key, { key, kind: 'so', soId: so.id, soNumber: so.doc_number, dcs: [], soDoc: so });
       }
@@ -17397,7 +17724,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   isSiDcChecked(id: any): boolean { return this.siCheckedDcIds().has(Number(id)); }
 
 
-    selectSalesInvoiceGroup(g: any): void {
+  selectSalesInvoiceGroup(g: any): void {
     if (!g) return;
     this.siRefGroupKey.set(g.key);
     if (g.kind === 'dcs') {
@@ -17412,6 +17739,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         g.kind === 'bundle' ? this.joinSiRefs((g.infoDcs || []).map((d: any) => d.dc_number)) || g.soNumber : g.soNumber }));
     }
     this.formValues.update(v => ({ ...v, soReference: g.label }));
+    this.siFillDeliveryFromCustomer(false);
     this.closePurchaseReferencePicker();
   }
 
@@ -17441,6 +17769,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.lineSerialUnitsMap.set({});
     this.boundReferenceLabels.set([]);
     picked.forEach((d: any, i: number) => this.appendDeliveryChallanToSalesInvoice(d, i === 0 ? 'replace' : 'append'));
+    // 338: a service line (installation ...) never goes on a DC; bill it from the SO itself
+    this.appendSoServiceLinesToSalesInvoice(g.soDoc);
     this.formValues.update(v => ({
       ...v, soId: g.soId, soNumber: g.soNumber, soReference: g.label,
       referenceNo: this.joinSiRefs(picked.map((d: any) => d.doc_number))
@@ -18911,6 +19241,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.txDocId.set(null);
     this.txDocNumber.set('');
     this.txDocStatus.set('draft');
+    this.siCharges.set([]);   // 338
     // Fetch a fresh server-side number preview for the next document.
     this.previewDocNumber.set('');
     this.previewDocNumberKey = '';
@@ -19418,7 +19749,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       || v['deliveryCity'] || v['deliveryPincode'] || v['deliveryAddress']);
   }
 
-    toggleDeliveryAddress(checked: boolean): void {
+  toggleDeliveryAddress(checked: boolean): void {
     this.deliveryAddressOverride.set(checked);
     if (!checked) {
       this.formValues.update(v => ({
@@ -23847,6 +24178,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         remarks: record.remarks || '',
         transportCharges: Number(record.transport_charges || 0) ? String(record.transport_charges) : ''
       });
+            // 342: the PI's charges back into the Charges section
+      this.siCharges.set(this.siChargeRowsFromRecord(record));
       this.entryLineRowsKey.set(this.config.key);
       this.entryLineRows.set((record.items || []).map((item: any) => this.purchaseInvoiceItemToLineRow(item))
         .concat((record.items || []).length ? [] : [this.blankLineRow()]));
@@ -24161,6 +24494,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         shipAddress: siShipDiffers ? siShipAddress : '',
         status: cap(record.status || 'draft')
       });
+      // 338: the invoice's charges back into the Charges section
+      this.siCharges.set(this.siChargeRowsFromRecord(record));
+      this.siFillDeliveryFromCustomer(true);
       this.entryLineRowsKey.set(this.config.key);
       this.entryLineRows.set((record.items || []).map((item: any) => {
         const row = this.blankLineRow();
@@ -25262,7 +25598,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         payment_terms: v['paymentTerms'] || null,
         remarks: v['remarks'] || null,
         status: status(v['status'], 'draft'),
-        transport_charges: this.purchaseInvoiceTransportCharges(),
+        transport_charges: 0,                       // 342: replaced by charges
+        charges: this.siChargesPayload(),           // 342: Transport / Other ... on the vendor's bill
         items: this.purchasePiItems()
       };
     }
@@ -25426,7 +25763,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           ? (this.findLeadByContact(v['leadBy'])?.id ?? this.optionalNumber(v['leadById']))
           : null,
         lead_by_name: String(v['leadBy'] || '').trim() || null,
-        place_of_supply: v['placeOfSupply'] || null,
+        place_of_supply: v['placeOfSupply'] || v['deliveryState'] || null,
         branch_id: siBranchId,
         // See the analogous PI comment above: the raw unresolved location
         // string must not fall back into branch_name (and, unlike PI/DC/PR,
@@ -25448,7 +25785,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           : ([String(v['shipAddress'] || '').trim(), String(v['shipState'] || '').trim()].filter(Boolean).join(', ') || null),
         status: status(v['status'], 'draft'),
         // keep each line's remark (the grid has no Remarks column; it comes from the saved line)
-        items: items.map((it: any, i: number) => ({ ...it, remarks: it.remarks || this.lineRefItemIdMap()[i]?.remarks || null }))
+        items: items.map((it: any, i: number) => ({ ...it, remarks: it.remarks || this.lineRefItemIdMap()[i]?.remarks || null })),
+        charges: this.siChargesPayload()
       };
     }
 
@@ -26981,6 +27319,40 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return '';
   }
 
+    /**
+   * DC: may the user add lines of his own (+)?
+   * Direct DC: yes. Made from Sales Orders: only when one of them is a service bundle
+   * (extra materials allowed); for goods SOs the lines come only from the SO.
+   */
+  dcAllowsExtraLines(): boolean {
+    if (this.config?.key !== 'deliveryChallan') return true;
+    const refs = Object.values(this.lineRefItemIdMap() || {}) as any[];
+    if (refs.some(r => r?.soKitItemId)) return true;                       // a bundle's kit is on this DC
+    const bound = new Set(this.boundReferenceLabels());
+    const soDocs = (this.transactionReferenceDocs() as any[])
+      .filter(d => bound.has(d.doc_number) && this.referenceDocType(d) === 'SO');
+    if (soDocs.some(d => (d.kit_items || []).length || (d.items || []).some((i: any) => i?.is_bundle ?? i?.isBundle))) return true;
+    return !soDocs.length && !refs.some(r => r?.soItemId);                  // no SO at all: direct DC
+  }
+
+  /** DC: what the SO line / kit material asked for and what earlier DCs already sent (from the database). */
+    /** DC: ordered / kit plan and what earlier DCs already sent (remembered when the SO was picked). */
+  dcSentEarlierHint(rowIndex: number): string {
+    if (this.config?.key !== 'deliveryChallan') return '';
+    const ref: any = this.lineRefItemIdMap()[rowIndex];
+    if (!ref || ref.orderedQty === undefined) return '';
+    const n = (v: any) => { const x = Number(v) || 0; return Number.isInteger(x) ? String(x) : x.toFixed(2); };
+    return ref.isKit
+      ? `Kit plan ${n(ref.orderedQty)} · sent earlier ${n(ref.sentEarlierQty)}`
+      : `Ordered ${n(ref.orderedQty)} · sent earlier ${n(ref.sentEarlierQty)}`;
+  }
+    /** DC: the ⓘ beside Reference: which Sales Orders are on this DC, and the rule. */
+  dcReferenceInfoText(): string {
+    const refs = this.boundReferenceLabels();
+    const rule = 'One Delivery Challan can carry several Sales Orders of the same customer. × on Reference removes all of them.';
+    return refs.length ? `On this DC: ${refs.join(', ')}\n\n${rule}` : rule;
+  }
+
   protected validatePayload(payload: Record<string, any>): string {
     const hasValue = (value: any) => String(value ?? '').trim().length > 0;
 
@@ -27234,11 +27606,28 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       if (invoiceItemsError) return invoiceItemsError;
     }
 
-    // Delivery Challan: lines with Dispatch Qty 0 are left out of the DC
-    // (deliveryChallanItems), so at least one line must remain.
     if (this.config?.key === 'deliveryChallan') {
       if (!Array.isArray(payload['items']) || !payload['items'].length) {
         return 'Enter a Dispatch Qty on at least one line.';
+      }
+      const val = (it: any, a: string, b: string) => it?.[a] ?? it?.[b];
+      // 341: a goods line of an SO cannot send more than pending (a service bundle's kit materials can)
+      const over = payload['items'].find((it: any) => {
+        const pending = val(it, 'so_qty', 'soQty');
+        return val(it, 'so_item_id', 'soItemId') && !val(it, 'so_kit_item_id', 'soKitItemId')
+          && pending !== null && pending !== undefined && pending !== ''
+          && Number(val(it, 'dispatch_qty', 'dispatchQty')) > Number(pending) + 0.0005;
+      });
+      if (over) {
+        return `${val(over, 'product_name', 'productName')}: only ${Number(val(over, 'so_qty', 'soQty'))} pending on the Sales Order. A goods line cannot send more (only a service bundle's materials can).`;
+      }
+      // 341: a goods SO's DC sends only the SO's products
+      if (!this.dcAllowsExtraLines()) {
+        const extra = payload['items'].find((it: any) =>
+          !val(it, 'so_item_id', 'soItemId') && !val(it, 'so_kit_item_id', 'soKitItemId') && !val(it, 'si_item_id', 'siItemId'));
+        if (extra) {
+          return `${val(extra, 'product_name', 'productName')} is not on the Sales Order. A Delivery Challan for a goods Sales Order can only send its products.`;
+        }
       }
     }
 
@@ -27542,19 +27931,6 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           String(r.gst_rate ?? ''),
           cap(r.item_status || 'active')
         ]);
-      // case 'bomMaster':
-      //   return records.map(r => [
-      //     r.bom_code || r.bomCode || '',
-      //     r.finished_product_name || r.finishedProductName || r.finishedProduct || '',
-      //     r.bom_version || r.bomVersion || r.version || '',
-      //     Array.isArray(r.raw_materials || r.rawMaterials)
-      //       ? (r.raw_materials || r.rawMaterials).join(', ')
-      //       : (r.raw_materials || r.rawMaterials || ''),
-      //     String(r.quantity ?? r.qty ?? ''),
-      //     String(r.wastage_percent ?? r.wastagePercent ?? ''),
-      //     String(r.production_cost ?? r.productionCost ?? ''),
-      //     cap(r.status || 'active')
-      //   ]);
       case 'bomMaster':
         return records.map(r => {
           const items: any[] = r.items || [];
@@ -27673,17 +28049,20 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           String((r.items || []).length || 0),
           cap(r.status || 'draft')
         ]);
-      case 'purchaseInvoice':
+            case 'purchaseInvoice':
         return records.map(r => [
           r.pi_number || r.piNumber || '',
           r.pi_date || r.piDate || '',
           r.vendor_name || r.vendorName || '',
           r.warehouse_name || r.warehouseName || r.branch_name || r.branchName || this.branchNameFromRecord(r),
           r.grn_number || r.grnNumber || 'Direct',
-          // Transport Charges (migration 277), already included in Amount.
-          `Rs. ${Number(r.transport_charges ?? r.transportCharges ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
+          // 342: charges incl. GST (old 277 transport included), already in Amount
+          `Rs. ${(Number(r.charges_amount ?? r.chargesAmount ?? 0) + Number(r.charges_tax_amount ?? r.chargesTaxAmount ?? 0)
+                 + Number(r.transport_charges ?? r.transportCharges ?? 0)).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
+          // 342: Amount = invoice grand total (items + GST + charges + round off). Was missing,
+          // so Due Date / Status shifted one column left.
           `Rs. ${Number(r.total_amount ?? r.totalAmount ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
-          r.due_date || r.dueDate || '',
+          r.due_date || r.dueDate || '-',
           cap(r.status || 'draft')
         ]);
       case 'estimation':

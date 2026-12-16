@@ -93,6 +93,7 @@ export class NavigationService {
                 { id: 'customer-master', name: 'Customer Master', route: '/dashboard/inventory/masters/customer-master', group: 'Party & Commercial Master' },
                 { id: 'channel-partner-master', name: 'Channel Partner Master', route: '/dashboard/inventory/masters/channel-partner-master', group: 'Party & Commercial Master' },
                 { id: 'payment-terms-master', name: 'Payment Terms Master', route: '/dashboard/inventory/masters/payment-terms-master', group: 'Party & Commercial Master' },
+                { id: 'charge-types-master', name: 'Charge Types Master', route: '/dashboard/inventory/masters/charge-types-master', group: 'Party & Commercial Master' },
                 { id: 'price-list-master', name: 'Price List Master', route: '/dashboard/inventory/masters/price-list-master', group: 'Party & Commercial Master' },
                 { id: 'bom-master', name: 'BOM Master', route: '/dashboard/inventory/masters/bom-master', group: 'Manufacturing Master' },
                 { id: 'work-center-master', name: 'Work Center Master', route: '/dashboard/inventory/masters/work-center-master', group: 'Manufacturing Master' },
