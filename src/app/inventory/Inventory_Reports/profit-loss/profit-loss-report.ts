@@ -228,94 +228,132 @@ export class ProfitLossReportComponent {
     if (doc) this.exportService.printPdf(doc);
   }
 
-  // Same layout as the old Crystal print: company + title centred, month and
-  // branch at the right, two-sided grid (Expenses | Income), group headings,
-  // ruled subtotals / % rows, "Printed on" + "Page x of y" footer on every page.
+  // Same layout as the old Crystal print ("01 CP PROFIT AND LOSS ACCOUNT.pdf"):
+  // company + title centred, month and branch at the right, two-sided grid
+  // (Expenses | Income), group headings, ruled subtotals / % rows, "Printed on" +
+  // "Page x of y" footer on every page. Sizes, line thickness and positions are
+  // read from that PDF file (user 2026-12-17).
   private buildPdf(): jsPDF | null {
     if (!this.report() || !this.hasData()) return null;
     const cols = this.columns();
     const n = cols.length;
-    const margin = 15;   // same as the shared letterhead's margin
+    const margin = 8;          // Previous: 15
+    const footerLine = 11.2;   // footer rule, mm from the page bottom
+    const bodySize = 8.88;     // ledgers, amounts, totals. Previous: 9.5
+    const headSize = 9.84;     // company, title, column heads, group headings, footer. Previous: 10
+    const line = 0.34;         // 0.96pt solid black rules. Previous: 0.25, dark grey
     const minLabelW = 48;
-    // Amount columns at least 22mm (same as the Movement PDF) so 9.5pt amounts
-    // like (1,23,45,678) stay on one line. Previous minimum: 19.
+    // Amount columns at least 22mm so amounts like (1,23,45,678) stay on one line.
     const neededW = 2 * (minLabelW + n * 22) + 2 * margin;
     const pageW = Math.max(297, neededW);          // A4 landscape, wider when many months
     const pageH = (pageW * 210) / 297;
     const sideW = (pageW - 2 * margin) / 2;
-    const numW = Math.max(22, Math.min(27, (sideW - minLabelW) / n));
+    const numW = Math.max(22, Math.min(28, (sideW - minLabelW) / n));
     const labelW = sideW - n * numW;
-    const line = 0.25;
-    const black: [number, number, number] = [40, 40, 40];
+    const centreX = margin + sideW;
+    const rightX = pageW - margin;
 
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [pageW, pageH] });
+    const setRule = () => {
+      doc.setDrawColor(0);
+      doc.setLineWidth(line);
+    };
 
-    // ---- heading (first page): the same company letterhead as the other
-    // Inventory reports - logo, company name, address, CIN | GST NO, PAN,
-    // title, period and Branch.
-    // Previous: company name + title centred, month / branch at the right (no logo or address).
-    let y = this.exportService.drawLetterhead(doc, this.reportTitle(), this.periodText());
+    // ---- heading (first page), as in the old print: no logo / address / CIN / GST.
+    // Previous: this.exportService.drawLetterhead(doc, this.reportTitle(), this.periodText());
+    const headRight = pageW - 12.4;
+    doc.setTextColor(0);
+    doc.setFontSize(headSize);
+    doc.setFont('helvetica', 'bold');
+    doc.text(this.companyName(), pageW / 2, 9.8, { align: 'center' });
+    doc.text(this.reportTitle(), pageW / 2, 16.3, { align: 'center' });
+    doc.text(formatDate(this.generatedTo() ?? this.toDate(), 'MMM-yy', 'en-US'), headRight, 16.3, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.text(this.branchName().toUpperCase(), headRight, 23.2, { align: 'right' });
+    // The old print was always whole months; here the dates can be part of a
+    // month, so the period is printed too.
+    doc.text(this.periodText(), margin + 1.5, 23.2);
+    let y = 25.2;
+
+    // Amounts and their month headings end on the same line, 2mm inside the column.
+    const amountPad = { left: 0, right: 2 };
+    // Where the grid ends on each page, to run the centre line down to the footer.
+    const gridEnd = new Map<number, number>();
 
     const columnStyles: Record<number, { cellWidth: number }> = {};
     for (let i = 0; i < 2 * (n + 1); i++) columnStyles[i] = { cellWidth: i % (n + 1) === 0 ? labelW : numW };
 
-    const headSide = (title: string, split: boolean): CellInput[] => [
-      { content: title, styles: { halign: 'center', lineWidth: { top: line, bottom: line, left: split ? line : 0 } } },
-      ...cols.map(c => ({ content: c.label, styles: { halign: 'center' as const } }))
+    const headSide = (title: string): CellInput[] => [
+      { content: title, styles: { halign: 'center' } },
+      ...cols.map(c => ({
+        content: c.label,
+        styles: { halign: 'right' as const, cellPadding: { top: 1.64, bottom: 1.64, ...amountPad } }
+      }))
     ];
 
-    const bodySide = (row: SideRow, split: boolean): CellInput[] => {
-      const bold = ['group', 'subtotal', 'total', 'bold'].includes(row.kind);
-      const isTotal = row.kind === 'total';
-      const label: CellInput = {
-        content: row.label,
-        styles: {
-          fontStyle: bold ? 'bold' : 'normal',
-          // Same type as the Movement of Assets & Liabilities PDF (user 2026-12-08).
-          // Previous: fontSize: row.kind === 'group' ? 8.5 : 7.5,
-          // Previous: cellPadding: row.kind === 'group' ? { top: 2.2, bottom: 0.6, left: 1.5, right: 1.5 } : undefined,
-          fontSize: row.kind === 'group' ? 10 : 9.5,
-          cellPadding: row.kind === 'group' ? { top: 3, bottom: 1.2, left: 1.5, right: 1.5 } : undefined,
-          lineWidth: { left: split ? line : 0, top: isTotal ? line : 0, bottom: isTotal ? line : 0 }
-        }
-      };
-      const amounts: CellInput[] = cols.map(c => ({
-        content: this.formatAmount(row, c.key),
-        styles: {
-          halign: 'right',
-          fontStyle: bold ? 'bold' : 'normal',
-          lineWidth: {
-            top: isTotal || row.kind === 'subtotal' ? line : 0,
-            bottom: isTotal || row.kind === 'subtotal' || row.kind === 'percent' ? line : 0
-          }
-        }
-      }));
-      return [label, ...amounts];
+    // pad = space above and below a row: 5.7mm rows in the Trading Account,
+    // 5.3mm in the Profit & Loss Account, as in the old print.
+    const bodySide = (row: SideRow, pad: number): CellInput[] => {
+      const fontStyle = ['group', 'subtotal', 'total', 'bold'].includes(row.kind) ? 'bold' as const : 'normal' as const;
+      if (row.kind === 'group') {
+        // A group heading runs over the empty amount columns, so it stays on one line.
+        return [{
+          content: row.label,
+          colSpan: n + 1,
+          styles: { fontStyle, fontSize: headSize, cellPadding: { top: 0.5, bottom: 0, left: 1, right: 1 } }
+        }];
+      }
+      return [
+        { content: row.label, styles: { fontStyle, cellPadding: { top: pad, bottom: pad, left: 1.5, right: 1 } } },
+        ...cols.map(c => ({
+          content: this.formatAmount(row, c.key),
+          styles: { halign: 'right' as const, fontStyle, cellPadding: { top: pad, bottom: pad, ...amountPad } }
+        }))
+      ];
     };
 
-    this.blocks().forEach(block => {
+    // Rules of one row, each drawn as a single unbroken line. Previous: cell
+    // borders, which left small breaks where two columns meet.
+    const drawRowRules = (row: GridRow | null, top: number, bottom: number) => {
+      setRule();
+      doc.line(centreX, top, centreX, bottom);
+      if (!row) {
+        doc.line(margin, top, rightX, top);
+        doc.line(margin, bottom, rightX, bottom);
+        return;
+      }
+      const sides: Array<[SideRow, number, number]> = [[row.left, margin, centreX], [row.right, centreX, rightX]];
+      sides.forEach(([side, from, to]) => {
+        const start = side.kind === 'total' ? from : from + labelW;
+        if (side.kind === 'total' || side.kind === 'subtotal') doc.line(start, top, to, top);
+        if (side.kind === 'total' || side.kind === 'subtotal' || side.kind === 'percent') doc.line(start, bottom, to, bottom);
+      });
+    };
+
+    this.blocks().forEach((block, blockIndex) => {
+      const pad = !this.isBalanceSheet() && blockIndex === 0 ? 1.06 : 0.865;
       autoTable(doc, {
-        head: [[...headSide(block.leftTitle, false), ...headSide(block.rightTitle, true)]],
-        body: block.rows.map(row => [...bodySide(row.left, false), ...bodySide(row.right, true)]),
+        head: [[...headSide(block.leftTitle), ...headSide(block.rightTitle)]],
+        body: block.rows.map(row => [...bodySide(row.left, pad), ...bodySide(row.right, pad)]),
         startY: y,
         theme: 'plain',
         showHead: 'everyPage',
         rowPageBreak: 'avoid',
         tableWidth: pageW - 2 * margin,
-        margin: { left: margin, right: margin, top: 10, bottom: 14 },
-        // Same type as the Movement of Assets & Liabilities PDF: 9.5pt black body,
-        // 10pt bold header, roomier rows. Previous: fontSize: 7.5, textColor: 20,
-        // cellPadding { top: 1, bottom: 1 }; header fontSize: 8.
-        styles: {
-          font: 'helvetica',
-          fontSize: 9.5,
-          textColor: 0,
-          lineColor: black,
-          cellPadding: { top: 1.8, bottom: 1.8, left: 1.5, right: 1.5 },
-          valign: 'middle'
+        margin: { left: margin, right: margin, top: 6.5, bottom: footerLine + 0.3 },
+        styles: { font: 'helvetica', fontSize: bodySize, textColor: 0, valign: 'top' },
+        headStyles: {
+          fontStyle: 'bold',
+          fontSize: headSize,
+          cellPadding: { top: 1.64, bottom: 1.64, left: 1.5, right: 1.5 }
         },
-        headStyles: { fontStyle: 'bold', fontSize: 10, textColor: 0, cellPadding: { top: 2.2, bottom: 2.2, left: 1.5, right: 1.5 }, lineWidth: { top: line, bottom: line } },
-        columnStyles
+        columnStyles,
+        didDrawCell: data => {
+          if (data.column.index !== 0) return;   // once per row
+          const row = data.section === 'head' ? null : block.rows[data.row.index];
+          drawRowRules(row, data.cell.y, data.cell.y + data.row.height);
+        },
+        didDrawPage: data => { if (data.cursor) gridEnd.set(doc.getNumberOfPages(), data.cursor.y); }
       });
       y = (doc as any).lastAutoTable.finalY;
     });
@@ -325,15 +363,16 @@ export class ProfitLossReportComponent {
     const printedOn = formatDate(new Date(), 'dd-MMM-yyyy HH:mm:ss', 'en-US');
     for (let page = 1; page <= pages; page++) {
       doc.setPage(page);
-      doc.setDrawColor(...black);
-      doc.setLineWidth(line);
-      doc.line(margin, pageH - 9, pageW - margin, pageH - 9);
+      setRule();
+      doc.line(margin, pageH - footerLine, rightX, pageH - footerLine);
+      // Centre line down to the footer on every page that continues.
+      const end = gridEnd.get(page);
+      if (page < pages && end) doc.line(centreX, end, centreX, pageH - footerLine);
       doc.setFont('helvetica', 'normal');
-      // Same as the Movement PDF footer. Previous: doc.setFontSize(7.5);
-      doc.setFontSize(9);
+      doc.setFontSize(headSize);
       doc.setTextColor(0);
-      doc.text(`Printed on : ${printedOn}`, margin, pageH - 5);
-      doc.text(`Page ${page} of ${pages}`, pageW - margin, pageH - 5, { align: 'right' });
+      doc.text(`Printed on : ${printedOn}`, margin + 1.9, pageH - footerLine + 4.2);
+      doc.text(`Page ${page} of ${pages}`, rightX - 5.5, pageH - footerLine + 4.2, { align: 'right' });
     }
     return doc;
   }
