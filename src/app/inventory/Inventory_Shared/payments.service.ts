@@ -416,6 +416,15 @@ export class PaymentsService {
     );
   }
 
+  // Vendor Payment > Advance Adjustment: advances paid to the vendor (debit
+  // balances under ADVANCES in Accounts). Same shape as the customer list.
+  getVendorAdvances(vendorId: number): Observable<ApiResponse<CustomerAdvance[]>> {
+    const params = new HttpParams().set('vendorId', String(vendorId));
+    return this.http.get<ApiResponse<any[]>>(this.url('vendor-advances'), { headers: this.headers(), params }).pipe(
+      map(res => ({ ...res, data: (res.data ?? []).map(r => this.normAdvance(r)) }))
+    );
+  }
+
   // Copy type (migration 276): counts one print of a posted Customer Receipt and
   // returns the print count before it (0 = Original, more = Duplicate; null =
   // Vendor Payment / cancelled, printed without a copy type).

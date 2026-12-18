@@ -37,8 +37,11 @@ describe('PaymentReceiptVoucherComponent — Advance Adjustment', () => {
   // takes it from the options (same order as the API list), not a copied format.
   const keyOf = (a: CustomerAdvance) => component.advanceOptionsByParty()[CUSTOMER.id]?.[advancesFromApi.indexOf(a)]?.id;
 
+  let advanceCalls: ('customer' | 'vendor')[];
+
   function build(mode: 'pay' | 'receipt', advances: CustomerAdvance[] = [advance]): void {
     savePayloads = [];
+    advanceCalls = [];
     advancesFromApi = advances;
     const stub: Partial<PaymentsService> = {
       getPaymentVouchers: () => of({ success: true, data: [] }) as any,
@@ -47,7 +50,8 @@ describe('PaymentReceiptVoucherComponent — Advance Adjustment', () => {
       getTdsCodes: () => of({ success: true, data: [] }) as any,
       getVendorFyPurchaseSummary: () => of({ success: true, data: null }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
-      getCustomerAdvances: () => of({ success: true, data: advancesFromApi }) as any,
+      getCustomerAdvances: () => { advanceCalls.push('customer'); return of({ success: true, data: advancesFromApi }) as any; },
+      getVendorAdvances: () => { advanceCalls.push('vendor'); return of({ success: true, data: advancesFromApi }) as any; },
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: () => of({ chequeNumbers: [], upiNames: [] }) as any,
       savePaymentVoucher: (payload: any) => { savePayloads.push(payload); return of({ success: true, data: { voucher_number: 'TEST-RCT-1' } }) as any; }
@@ -73,11 +77,13 @@ describe('PaymentReceiptVoucherComponent — Advance Adjustment', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it('offers advances on Customer Receipt only', () => {
+  // Previous: 'offers advances on Customer Receipt only' (Vendor Payment returned null)
+  it('offers customer advances on Customer Receipt and vendor advances on Vendor Payment', () => {
     build('receipt');
     component.onPartyChange(CUSTOMER.id);
     component.addMode();
     const options = component.advanceOptionsFor(component.modeRows()[0]);
+    expect(advanceCalls).toEqual(['customer']);
     expect(options?.length).toBe(advancesFromApi.length);
     expect(options?.[0].label).toContain(advance.source_no);
     expect(options?.[0].available).toBe(advance.available);
@@ -88,7 +94,20 @@ describe('PaymentReceiptVoucherComponent — Advance Adjustment', () => {
     build('pay');
     component.onPartyChange(CUSTOMER.id);
     component.addMode();
-    expect(component.advanceOptionsFor(component.modeRows()[0])).toBeNull();
+    expect(advanceCalls).toEqual(['vendor']);
+    expect(component.advanceOptionsFor(component.modeRows()[0])?.length).toBe(advancesFromApi.length);
+  });
+
+  it('saves an advance-only vendor payment with the advance and no modes', () => {
+    build('pay');
+    component.onPartyChange(CUSTOMER.id);
+    component.toggleInvoice(component.outstandingInvoices()[0], true);
+    component.addMode();
+    pickAdvance(0);
+    component.save();
+    expect(savePayloads.length).toBe(1);
+    expect(savePayloads[0].modes).toEqual([]);
+    expect(savePayloads[0].advances).toEqual([{ sourceNo: advance.source_no, amount: INVOICE_TOTAL }]);
   });
 
   it('saves an advance-only receipt with the advance and no modes', () => {

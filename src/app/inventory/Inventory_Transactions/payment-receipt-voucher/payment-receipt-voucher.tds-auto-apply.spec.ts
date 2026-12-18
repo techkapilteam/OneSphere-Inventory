@@ -42,6 +42,7 @@ describe('PaymentReceiptVoucherComponent — TDS auto-apply for Services (item 2
       getTdsCodes: () => of({ success: true, data: tdsCodes }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
       getCustomerAdvances: () => of({ success: true, data: [] }) as any,
+      getVendorAdvances: () => of({ success: true, data: [] }) as any,
       // The component loads the Accounts bank/cheque-book masters on construction.
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: () => of({ chequeNumbers: [], upiNames: [] }) as any

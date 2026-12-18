@@ -330,9 +330,17 @@ export class PaymentReceiptVoucherComponent {
   // Real TDS base excludes GST (CBDT circular) — taxableInAllocated() is
   // exactly that once invoices are selected; before any invoice is picked
   // there's no GST split available yet, so quickAmount() is used as-is.
+  // Previous: this.selectedInvoiceIds().size > 0 ? this.taxableInAllocated() : this.quickAmount()
+  // The part paid by Advance Adjustment carries no TDS (it was deducted when the
+  // advance was paid), so only the share left for cash / bank is the base.
   readonly tdsBaseAmount = computed(() =>
-    this.selectedInvoiceIds().size > 0 ? this.taxableInAllocated() : this.quickAmount()
+    this.selectedInvoiceIds().size > 0 ? this.taxableInAllocated() * this.shareNotFromAdvance() : this.quickAmount()
   );
+  // Share of the invoices allocated that is not paid by an advance (1 = no advance).
+  readonly shareNotFromAdvance = computed(() => {
+    const allocated = this.totalAllocated();
+    return allocated > 0 ? Math.max(0, 1 - this.advanceTotal() / allocated) : 1;
+  });
 
   readonly tdsSectionCode = computed(() => this.tdsSection().split('|')[0] || '');
   readonly tdsDeducteeType = computed(() => this.tdsSection().split('|')[1] || '');
@@ -376,7 +384,9 @@ export class PaymentReceiptVoucherComponent {
   readonly tcsAmount = computed(() =>
     this.tcsThresholdCrossed() && this.tcsPercentage() > 0
       // Whole rupees (Previous: Math.round(this.referenceTotal() * this.tcsPercentage() / 100 * 100) / 100)
-      ? Math.round(this.referenceTotal() * this.tcsPercentage() / 100)
+      // Previous: Math.round(this.referenceTotal() * this.tcsPercentage() / 100)
+      // (the part paid by an advance was charged when the advance was paid)
+      ? Math.round(Math.max(0, this.referenceTotal() - this.advanceTotal()) * this.tcsPercentage() / 100)
       : 0
   );
 
@@ -705,14 +715,17 @@ export class PaymentReceiptVoucherComponent {
           next: res => { if (isCurrent(partyId)) this.appendNotes(partyId, res.data ?? []); },
           error: () => {}
         });
-      if (this.mode() === 'receipt') {
-        this.paymentsService.getCustomerAdvances(partyId)
-          .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            next: res => { if (isCurrent(partyId)) this.customerAdvances.update(m => ({ ...m, [partyId]: res.data ?? [] })); },
-            error: () => {}
-          });
-      }
+      // Previous: Customer Receipt only (getCustomerAdvances). Vendor Payment lists the
+      // advances paid to the vendor (debit balances under ADVANCES, migration 346).
+      const advances$ = this.mode() === 'receipt'
+        ? this.paymentsService.getCustomerAdvances(partyId)
+        : this.paymentsService.getVendorAdvances(partyId);
+      advances$
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          next: res => { if (isCurrent(partyId)) this.customerAdvances.update(m => ({ ...m, [partyId]: res.data ?? [] })); },
+          error: () => {}
+        });
       // Item 22: vendor-level FY threshold check, Vendor Payment only.
       if (this.mode() === 'pay') {
         this.paymentsService.getVendorFyPurchaseSummary(partyId)
@@ -941,9 +954,8 @@ export class PaymentReceiptVoucherComponent {
     this.loadBankDetails(details.bankId);
   }
 
-  // null hides the Advance option (Vendor Payment).
+  // Previous: null (option hidden) on Vendor Payment. Both screens offer it now.
   advanceOptionsFor(row: ModeRow): PaymentModeOption[] | null {
-    if (this.mode() !== 'receipt') return null;
     const partyId = this.rowParty(row);
     return (partyId != null ? this.advanceOptionsByParty()[partyId] : undefined) ?? NO_BANK_OPTIONS;
   }
@@ -1363,12 +1375,13 @@ export class PaymentReceiptVoucherComponent {
         .filter(inv => this.partyOfInvoice(inv.invoice_id) === party.id && this.isSelected(inv) && this.allocFor(inv) > 0);
       // Previous: allocatedAmount: this.allocFor(inv) for every ticked invoice, even when the
       // receipt brought in less -- a 1,81,800 invoice with an 11,800 advance was saved as fully
-      // paid and dropped off the list. Customer Receipt now allocates only what was received:
-      // the short amount stays due on the newest invoices, so they still show their balance.
+      // paid and dropped off the list. Only what was received / paid is allocated now: the
+      // short amount stays due on the newest invoices, so they still show their balance.
+      // Previous: Customer Receipt only (this.mode() === 'receipt'); Vendor Payment too now.
       // (no mode at all is left to the "Add at least one receipt mode" check below)
       const hasMode = activeModeRows.some(r => this.rowParty(r) === party.id);
-      const receiptShort = this.mode() === 'receipt' && hasMode ? this.receiptShortFor(party.id, multi) : 0;
-      const allocated = this.trimAllocations(selectedInvoices, receiptShort);
+      const shortBy = hasMode ? this.receiptShortFor(party.id, multi) : 0;
+      const allocated = this.trimAllocations(selectedInvoices, shortBy);
       const allocations = selectedInvoices
         .filter(inv => (allocated.get(inv.invoice_id) ?? 0) > 0)
         .map(inv => ({
@@ -1426,8 +1439,8 @@ export class PaymentReceiptVoucherComponent {
     this.postDrafts(drafts, 0, []);
   }
 
-  // How much less this customer's modes (cash / bank / advance) bring in than the
-  // invoices ticked for them. Under 50 paise is rounding, not short.
+  // How much less this party's modes (cash / bank / advance, plus TDS on a payment)
+  // cover than the invoices ticked for them. Under 50 paise is rounding, not short.
   private receiptShortFor(partyId: number, multi: boolean): number {
     const short = multi
       ? -(this.partySummaries().find(s => s.id === partyId)?.diff ?? 0)

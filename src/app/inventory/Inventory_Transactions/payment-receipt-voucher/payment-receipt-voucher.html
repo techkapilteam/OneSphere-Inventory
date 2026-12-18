@@ -262,7 +262,8 @@
               <span class="pay-ok">✓ Fully matched</span>
             } @else if (modeShort()) {
               <!-- Previous: <span class="pay-warn">Short by {{ fmt(-modeDiff()) }}</span> -->
-              <span class="pay-warn">Short by {{ fmt(-modeDiff()) }}{{ mode() === 'receipt' ? ' — stays due on the invoice' : '' }}</span>
+              <!-- Previous: {{ mode() === 'receipt' ? ' — stays due on the invoice' : '' }} -->
+              <span class="pay-warn">Short by {{ fmt(-modeDiff()) }} — stays due on the invoice</span>
             } @else {
               <span class="pay-ok">Excess {{ fmt(modeDiff()) }} — on account</span>
             }
