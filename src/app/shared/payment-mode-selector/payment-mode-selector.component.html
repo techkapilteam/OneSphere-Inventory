@@ -32,7 +32,7 @@
           <label class="erp-label">Advance Ledger (Accounts) <span class="required">*</span></label>
           <ng-select appendTo="body" [items]="advanceOptions() ?? []" bindLabel="label" bindValue="id"
             [ngModel]="advanceNo() || null" [ngModelOptions]="{ standalone: true }" [disabled]="disabled"
-            placeholder="Select" notFoundText="No advance available for this customer"
+            placeholder="Select" [notFoundText]="'No advance available for this ' + (label === 'Payment' ? 'vendor' : 'customer')"
             (change)="setAdvance($event)" (close)="touch('advance')"></ng-select>
           @if (advanceError) { <div class="erp-field-error">{{ advanceError }}</div> }
         </div>
@@ -49,7 +49,12 @@
     </div>
     <!-- Previous: <div class="pms-advance-note">No new entry in Accounts — this amount was already received.</div> -->
     <!-- Previous: <div class="pms-advance-note">On save a JV is posted in Accounts: Dr ADVANCES / Cr Sundry Debtors (this customer).</div> -->
-    <div class="pms-advance-note">On save a JV is posted in Accounts: Dr {{ selectedAdvance?.summary || 'the advance ledger picked' }} / Cr this customer's ledger.</div>
+    <!-- Previous: <div class="pms-advance-note">On save a JV is posted in Accounts: Dr {{ selectedAdvance?.summary || 'the advance ledger picked' }} / Cr this customer's ledger.</div> -->
+    @if (label === 'Payment') {
+      <div class="pms-advance-note">On save a JV is posted in Accounts: Dr this vendor's ledger / Cr {{ selectedAdvance?.summary || 'the advance ledger picked' }}.</div>
+    } @else {
+      <div class="pms-advance-note">On save a JV is posted in Accounts: Dr {{ selectedAdvance?.summary || 'the advance ledger picked' }} / Cr this customer's ledger.</div>
+    }
   </div>
   }
 

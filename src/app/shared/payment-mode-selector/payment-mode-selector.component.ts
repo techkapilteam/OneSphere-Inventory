@@ -48,7 +48,7 @@ import { DatePickerModule } from 'primeng/datepicker';
 //     control exists on the form but nothing in the template ever
 //     writes to it.
 
-// ADVANCE: Customer Receipt only -- adjusts a receipt already in the customer's
+// ADVANCE: Customer Receipt and Vendor Payment (346) -- adjusts an advance already in the party's
 // ledger against the invoices. Offered only when the host passes `advances`.
 export type PaymentTopMode = 'CASH' | 'BANK' | 'ADVANCE';
 export type PaymentBankSubType = 'CHEQUE' | 'ONLINE' | 'DEBIT_CARD' | 'CREDIT_CARD';

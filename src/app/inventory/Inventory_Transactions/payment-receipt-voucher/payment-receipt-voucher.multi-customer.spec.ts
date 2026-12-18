@@ -30,6 +30,7 @@ describe('PaymentReceiptVoucherComponent — multiple customers on Customer Rece
       getVendorFyPurchaseSummary: () => of({ success: true, data: null }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
       getCustomerAdvances: () => of({ success: true, data: [] }) as any,
+      getVendorAdvances: () => of({ success: true, data: [] }) as any,
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: () => of({ chequeNumbers: [], upiNames: [] }) as any,
       savePaymentVoucher: (payload: any) => { savePayloads.push(payload); return of({ success: true, data: { voucher_number: `RCPT-${++voucherSeq}` } }) as any; }
