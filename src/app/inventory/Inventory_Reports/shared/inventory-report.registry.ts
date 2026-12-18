@@ -873,6 +873,10 @@ export const GST_REPORT: InventoryReportDefinition = {
     ['partyGstin', 'Recipient GST No'],
     ['stateName', 'State Name'],
     ['invoiceNo', 'Invoice Number'],
+    // Purchase Invoice: vendor's own invoice number, right beside Invoice Number
+    // (user 2026-12-18). Hidden by default; InventoryGstReportComponent shows it for PI only.
+    // Previous: ['refNo', 'Ref No', 'text', false, false] was the last column.
+    ['refNo', 'Ref No', 'text', false, false],
     ['invoiceDate', 'Invoice date', 'date'],
     // Cancel/Return only (user 2026-11-30): shown by InventoryGstReportComponent for that Type.
     ['cancelDate', 'Cancel Date', 'date', false, false],
@@ -885,8 +889,7 @@ export const GST_REPORT: InventoryReportDefinition = {
     ['cgst', 'CGST', 'currency', true],
     ['sgst', 'SGST', 'currency', true],
     ['igst', 'IGST', 'currency', true],
-    ['cess', 'CESS', 'currency', true],
-    ['refNo', 'Ref No', 'text', false, false]
+    ['cess', 'CESS', 'currency', true]
   ])
 };
 
