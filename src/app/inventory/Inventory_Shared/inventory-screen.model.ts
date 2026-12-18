@@ -292,9 +292,7 @@ export const INVENTORY_OPTIONS = {
   behavior: ['Stock In/Out', 'Service Billing Only', 'Availability Booking', 'BOM Consumption', 'Recipe Consumption', 'Project Issue', 'Unit Sale', 'Room Booking'],
   inventoryBehavior: ['Physical Stock', 'Service Billing', 'Space Availability', 'Manufacturing Components', 'Project Materials', 'Real Estate Units', 'Restaurant Recipe Stock', 'Hotel Room Inventory'],
   productTypes: ['Physical Stock', 'Raw Material', 'Consumable', 'Fixed Asset', 'Service', 'Service Bundle', 'Digital / Subscription'],
-  productNatures: ['Physical Stock', 'Raw Material', 'Consumable', 'Fixed Asset', 'Service', 'Service Bundle', 'Digital / Subscription'],
-  pricingTypes: ['One-time', 'Rental', 'Subscription', 'Per Use'],
-  rentalUnits: ['Per Hour', 'Per Day', 'Per Week', 'Per Month', 'Per Year']
+  productNatures: ['Physical Stock', 'Raw Material', 'Consumable', 'Fixed Asset', 'Service', 'Service Bundle', 'Digital / Subscription']
 };
 
 const transactionFields: InventoryField[] = [

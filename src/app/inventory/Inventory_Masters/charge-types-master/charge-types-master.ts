@@ -9,6 +9,7 @@ import { toInventoryTitleCase } from '../../Inventory_Shared/inventory-text-case
 import { chargeTypesMasterConfig } from '../../Inventory_Shared/inventory-screen.model';
 import { InventoryScreenShell } from '../../Inventory_Shared/inventory-screen-shell/inventory-screen-shell';
 import { attachInventorySaveToast } from '../../Inventory_Shared/inventory-save-toast/inventory-save-toast.component';
+import { InventoryConfigService } from '../../Inventory_Shared/inventory-config.service';
 
 /** One charge type as the screen uses it (API sends camelCase; snake_case also accepted). */
 export interface ChargeTypeRow {
@@ -88,7 +89,16 @@ export class InventoryChargeTypesMasterComponent implements OnInit {
     { value: 'highest', label: 'Highest GST of the invoice lines' },
     { value: 'fixed', label: 'Fixed rate' }
   ];
-  readonly gstRateOptions = [0, 3, 5, 12, 18, 28, 40];
+  private config2 = inject(InventoryConfigService);
+  private gstGuide = signal<any>(null);
+  // 346b: same GST rate master as the invoices; the charge's own rate is kept in the list
+  readonly gstRateOptions = computed<number[]>(() => {
+    const slabs = ((this.gstGuide()?.slabs) ?? []) as any[];
+    const fromGuide = slabs.map(s => Number(s?.rate ?? s?.gstRate ?? s?.gst_rate)).filter(r => Number.isFinite(r) && r >= 0);
+    const base = fromGuide.length ? fromGuide : [0, 5, 12, 18, 28, 40];
+    const current = Number(this.gstRate());
+    return [...new Set([...base, ...(Number.isFinite(current) ? [current] : [])])].sort((a, b) => a - b);
+  });
 
   // ── page state
   saving    = signal(false);
@@ -103,6 +113,10 @@ export class InventoryChargeTypesMasterComponent implements OnInit {
     this.canCreate.set(this.auth.can(SCREEN, 'create'));
     this.canUpdate.set(this.auth.can(SCREEN, 'update'));
     this.load();
+    this.config2.getGstGuide().subscribe({
+      next: res => this.gstGuide.set(res?.data ?? null),
+      error: () => this.gstGuide.set(null)
+    });
   }
 
   load(): void {

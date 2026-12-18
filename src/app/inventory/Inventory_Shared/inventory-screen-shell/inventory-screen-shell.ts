@@ -844,7 +844,20 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   // goods it goes with), or the charge type's fixed %; the user can change it.
   readonly siChargeTypes = signal<SiChargeType[]>([]);
   readonly siCharges = signal<SiChargeRow[]>([]);
-  readonly siGstRateOptions = [0, 5, 12, 18, 28, 40];
+    // 346b: charge GST rates come from the GST rate master (gst-guide slabs), one list for SI, PI and the master.
+  // Built-in list only if the API fails. Rates already on a charge are kept so a saved draft still shows them.
+  private static readonly GST_RATE_FALLBACK = [0, 5, 12, 18, 28, 40];
+  readonly siGstRateOptions = computed<number[]>(() => {
+    const slabs = (((this.gstGuide() as any)?.slabs) ?? []) as any[];
+    const fromGuide = slabs
+      .map(s => Number(s?.rate ?? s?.gstRate ?? s?.gst_rate))
+      .filter(r => Number.isFinite(r) && r >= 0);
+    const base = fromGuide.length ? fromGuide : InventoryScreenShell.GST_RATE_FALLBACK;
+    const inUse = this.siCharges()
+      .map(c => Number((c as any).gstRate))
+      .filter(r => Number.isFinite(r) && r >= 0);
+    return [...new Set([...base, ...inUse])].sort((a, b) => a - b);
+  });
 
   protected normalizeChargeType(r: any): SiChargeType {
     return {
@@ -1114,7 +1127,27 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   private readonly allAttributeObjects = signal<AttributeItem[]>([]);
   private readonly loadedAttributeObjects = signal<AttributeItem[]>([]);
   private readonly loadedAttributeReady = signal(false);
-  readonly dcRefInfoOpen = signal(false);   // DC: the ⓘ panel beside Reference
+  readonly dcRefInfoOpen = signal(false);  
+
+    // 345: GST taxability of the product (DB trigger enforces the same rule)
+  readonly TAX_CATEGORIES = ['Taxable', 'Nil Rated', 'Exempt', 'Non-GST'];
+
+  /** Rate > 0 -> Taxable. Rate 0 -> the 0% category the user picked (Nil Rated / Exempt / Non-GST), default Nil Rated. */
+  readonly productTaxCategory = computed(() => {
+    const rate = Number(this.gstRate() ?? 0);
+    if (rate > 0) return 'Taxable';
+    const chosen = String(this.formValues()['taxCategory'] ?? '');
+    return ['Nil Rated', 'Exempt', 'Non-GST'].includes(chosen) ? chosen : 'Nil Rated';
+  });
+
+  onTaxCategoryChange(value: string | null): void {
+    this.collectFormField('taxCategory', value);
+    // a 0% category means GST rate 0
+    if (value && value !== 'Taxable') {
+      this.gstRate.set(0);
+      this.collectFormField('gstRate', 0);
+    }
+  }
 
   // Stable computed caches — only recomputed when attribute signals change, never on every CD cycle.
   private readonly _stableAttrNameOptions = computed((): string[] => {
@@ -1195,8 +1228,6 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   private readonly _productTypeOptions = signal<string[]>([]);
   get productTypeOptions(): string[] { return this._productTypeOptions(); }
   readonly valuationMethods = INVENTORY_OPTIONS.valuationMethods;
-  readonly pricingTypeOptions = INVENTORY_OPTIONS.pricingTypes;
-  readonly rentalUnitOptions = INVENTORY_OPTIONS.rentalUnits;
   readonly hsnSourceOptions = ['Government API', 'Ready API', 'Manual Entry'];
   readonly partyTypeOptions = ['Company', 'Individual'];
 
@@ -2095,17 +2126,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.isAdmin.set(true); // dev fallback — no token means dev mode
     }
 
-    // --- 06-Oct rule (73d1ea4e), kept for reference ---
-    // // Same company-admin rule as inventory-report-page.ts / auth.service.ts.
-    // try {
-    //   const user = JSON.parse(sessionStorage.getItem('authUser') || '{}') as { isSuperAdmin?: boolean };
-    //   const roles = JSON.parse(sessionStorage.getItem('authRoles') || '[]') as Array<{ roleType?: string }>;
-    //   this.isAdmin.set(user.isSuperAdmin === true ||
-    //     roles.some(role => String(role.roleType ?? '').toLowerCase() === 'company_admin'));
-    // } catch {
-    //   this.isAdmin.set(false);
-    // }
-    // --- End 06-Oct rule ---
+   
     if (this.config?.key === 'salesInvoice') {
       this.paymentsService.getInvoiceBankDetails()
         .pipe(takeUntilDestroyed(this.destroyRef))
@@ -2156,6 +2177,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     }
     if (this.config?.key === 'productServiceMaster' || this.config?.key === 'hsnSacMapping') {
       this.loadTaxCodeSourceStatus();
+      this.loadGstGuide();
+    }
+        // 346b: Sales / Purchase Invoice charge GST dropdown reads the GST rate master
+    if (this.config?.key === 'salesInvoice' || this.config?.key === 'purchaseInvoice') {
       this.loadGstGuide();
     }
     // UIN Registration: load the units waiting for a UIN when the screen opens
@@ -2469,8 +2494,6 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.collectFormField('productType', type);
   }
 
-  private static readonly PRICING_TYPE_NATURES = new Set(['Service', 'Service Bundle', 'Digital / Subscription']);
-
   // Every label the intermediate manufacturing stage has ever carried in
   // inventory.inv_product_types, normalised through compactKey(). Migration 218
   // renamed the live one (code SUBFIN) to 'Semi-Finished Product', which is what
@@ -2589,20 +2612,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.productStockControlsRequired.set(false);
       this.productTrackingRequired.set(false);
     }
-    if (!nature || !InventoryScreenShell.PRICING_TYPE_NATURES.has(nature.type_name)) {
-      this.collectFormField('pricingType', null);
-      this.collectFormField('rentalUnit', null);
-    }
+    
     if (!nature || nature.type_name !== 'Service Bundle') {
       this.bundleCompositionRequired.set(false);
       this.bundleCompositionItems.set([]);
-    }
-  }
-
-  onPricingTypeChange(pricingType: string | null): void {
-    this.collectFormField('pricingType', pricingType);
-    if (pricingType !== 'Rental') {
-      this.collectFormField('rentalUnit', null);
     }
   }
 
@@ -23727,8 +23740,6 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           allowsPurchase: recordAllowsPurchase === false ? 'No' : 'Yes',
           allowsSale: rawMaterialAllowsSale ? 'Yes' : 'No',
           allowsProduction: recordAllowsProduction === false ? 'No' : 'Yes',
-          pricingType: record.pricing_type || null,
-          rentalUnit: record.rental_unit || null,
           baseUom: record.base_uom_symbol || record.base_uom_name || '',
           brand: record.brand_name || '',
           variant: record.variant_label || record.variant_name || '',
@@ -25115,7 +25126,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           variant_name: this.productVariantRequired() ? (this.variantNameFromSelection(v['variant']) || null) : null,
           hsn_sac_code: this.hsnSacCode().trim() || v['hsnSac'] || v['hsnSacCode'] || null,
           gst_rate: this.gstRate() ?? (v['gstRate'] !== undefined && v['gstRate'] !== '' ? Number(v['gstRate']) : null),
-          tax_category: v['taxCategory'] || (this.gstRate() !== null ? `GST ${this.gstRate()}%` : null),
+          tax_category: this.productTaxCategory(),
           valuation_method: this.productValuationRequired() && v['valuationMethod'] && v['valuationMethod'] !== 'None' ? v['valuationMethod'] : 'FIFO',
           reorder_level: Number(v['reorderLevel']) || 0,
           reorder_qty: Number(v['reorderQty']) || 0,
@@ -25133,8 +25144,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           sales_margin_pct: v['salesMarginPct'] === null || v['salesMarginPct'] === undefined || String(v['salesMarginPct']).trim() === ''
             ? ''
             : String(v['salesMarginPct']).trim(),
-          pricing_type: InventoryScreenShell.PRICING_TYPE_NATURES.has(v['productNatureName']) ? (v['pricingType'] || null) : null,
-          rental_unit: v['pricingType'] === 'Rental' ? (v['rentalUnit'] || null) : null,
+          pricing_type: null,
+          rental_unit: null,
           uom_conversions: productUomConversions,
           applicable_variants: this.selectedApplicableVariants().map(av => ({
             id: av.id,
@@ -27711,6 +27722,13 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (payload['gst_rate'] === null || payload['gst_rate'] === undefined || payload['gst_rate'] === '') return 'GST Rate is mandatory.';
     // Tax Details: Tax Category is mandatory too (HSN/SAC and GST Rate above).
     if (!hasValue(payload['tax_category'])) return 'Tax Category is mandatory.';
+        // 345: same rule as the DB trigger
+    if (this.config?.key === 'productServiceMaster') {
+      const cat = String(payload['tax_category'] ?? '');
+      const rate = Number(payload['gst_rate'] ?? 0);
+      if (cat === 'Taxable' && !(rate > 0)) return 'Taxable needs a GST rate above 0. For a 0% item choose Nil Rated, Exempt or Non-GST.';
+      if (cat && cat !== 'Taxable' && rate !== 0) return `${cat} items must have GST rate 0.`;
+    }
     if (this.categoryRequiresBatchPolicy() && !hasValue(payload['batch_policy_name'])) return 'Selected category requires Batch / Lot Policy.';
     const variantRows = payload['applicable_variants'] || [];
     if (this.productVariantRequired() && (!Array.isArray(variantRows) || !variantRows.length)) {
@@ -27745,7 +27763,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (stockControlMessage) return stockControlMessage;
 
     if (payload['product_nature_name'] === 'Service Bundle') {
-      if (!hasValue(payload['pricing_type'])) return 'Pricing Type is required for a Service Bundle.';
+      
       const bundleRows = payload['bundle_composition'] || [];
       if (!Array.isArray(bundleRows) || !bundleRows.length) return 'Add at least one item to Bundle Composition for a Service Bundle.';
       const badBundleRow = bundleRows.find((row: any) => !row.item_id || !(Number(row.quantity) >= 1));
