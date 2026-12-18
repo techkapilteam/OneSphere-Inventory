@@ -595,7 +595,7 @@
                   </td>
                   <td>
                     <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select" appendTo="body"
-                      [items]="siGstRateOptions" [clearable]="false" [searchable]="false"
+                      [items]="siGstRateOptions()" [clearable]="false" [searchable]="false"
                       [ngModel]="siChargeRate(c)" (ngModelChange)="setSiChargeGst(i, $event)">
                     </ng-select>
                   </td>

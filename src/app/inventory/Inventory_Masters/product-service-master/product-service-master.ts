@@ -227,17 +227,6 @@ export class InventoryProductServiceMasterComponent extends InventoryScreenShell
       .join(' | ')
   );
 
-  private static readonly PRICING_TYPE_VISIBLE_NATURES = new Set(['Service', 'Service Bundle', 'Digital / Subscription']);
-  // private static readonly BUNDLE_ELIGIBLE_NATURES = new Set(['Fixed Asset', 'Service', 'Consumable']);
-
-  readonly pricingTypeVisible = computed(() => {
-    const natureName = this.selectedProductNature()?.type_name;
-    return !!natureName && InventoryProductServiceMasterComponent.PRICING_TYPE_VISIBLE_NATURES.has(natureName);
-  });
-
-  readonly rentalUnitVisible = computed(() =>
-    this.pricingTypeVisible() && this.formValues()['pricingType'] === 'Rental'
-  );
 
    // Service Bundle (or any nature flagged as a bundle parent) has a kit / composition
   readonly bundleCompositionVisible = computed(() => {
