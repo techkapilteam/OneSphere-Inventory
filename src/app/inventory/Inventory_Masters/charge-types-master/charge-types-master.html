@@ -61,7 +61,7 @@
         @if (gstRule() === 'fixed') {
           <div class="erp-form-group">
             <label class="erp-label">GST Rate %</label>
-            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="gstRateOptions"
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="gstRateOptions()"
               [clearable]="false" [searchable]="false" [ngModel]="gstRate()" (ngModelChange)="gstRate.set($event)">
             </ng-select>
           </div>

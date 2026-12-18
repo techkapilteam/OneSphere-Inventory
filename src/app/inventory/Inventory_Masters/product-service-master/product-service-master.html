@@ -612,32 +612,6 @@
                 </div>
                 }
 
-                <!-- Pricing Type (Service / Service Bundle / Digital / Subscription only) -->
-                @if (pricingTypeVisible()) {
-                <div class="erp-form-group">
-                  <label class="erp-label">Pricing Type</label>
-                  <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                    [items]="pricingTypeOptions" [searchable]="true" [clearable]="true"
-                    [ngModel]="formValues()['pricingType'] || null"
-                    (ngModelChange)="onPricingTypeChange($event)"
-                    placeholder="Select Pricing Type">
-                  </ng-select>
-                </div>
-                }
-
-                <!-- Rental Unit (Pricing Type = Rental only) -->
-                @if (rentalUnitVisible()) {
-                <div class="erp-form-group">
-                  <label class="erp-label">Rental Unit</label>
-                  <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                    [items]="rentalUnitOptions" [searchable]="true" [clearable]="true"
-                    [ngModel]="formValues()['rentalUnit'] || null"
-                    (ngModelChange)="collectFormField('rentalUnit', $event)"
-                    placeholder="Select Rental Unit">
-                  </ng-select>
-                </div>
-                }
-
                 <!-- SKU (starts a new row next to Base UOM when Raw Material Sale is shown) -->
                 <div class="erp-form-group" [style.grid-column-start]="rawMaterialBehaviorVisible() ? 1 : null">
                   <label class="erp-label">SKU
@@ -740,19 +714,18 @@
                     placeholder="GST %" />
                 </div>
                 <div class="erp-form-group">
-                  <!-- Previous: <label class="erp-label">Tax Category</label> -->
+                 
                   <label class="erp-label">Tax Category <span class="text-danger">*</span></label>
                   <div class="inventory-field-with-add">
-                    <!-- Previous: [items]="['GST 0%', 'GST 5%', 'GST 12%', 'GST 18%', 'GST 28%', 'Exempt']" -->
-                    <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
-                      [items]="['GST 0%', 'GST 5%', 'GST 18%', 'GST 24%', 'Exempt']"
-                      [searchable]="true" [clearable]="true"
-                      [ngModel]="formValues()['taxCategory'] || (gstRate() !== null ? 'GST ' + gstRate() + '%' : null)"
-                      (ngModelChange)="collectFormField('taxCategory', $event)"
-                      placeholder="Select Tax Category">
-                    </ng-select>
-                    <button type="button" class="erp-btn btn-white btn-icon" title="Add Tax Category" (click)="openAddMaster('Tax Category')"><i class="pi pi-plus"></i></button>
-                  </div>
+                      <!-- Previous: [items]="['GST 0%', 'GST 5%', 'GST 18%', 'GST 24%', 'Exempt']" + Add Tax Category button (it saved nothing) -->
+                      <!-- 345: GST taxability; Taxable follows a rate > 0, the others mean rate 0 -->
+                  <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
+                    [items]="TAX_CATEGORIES" [searchable]="false" [clearable]="false"
+                    [ngModel]="productTaxCategory()"
+                    (ngModelChange)="onTaxCategoryChange($event)"
+                    placeholder="Select Tax Category">
+                  </ng-select>
+                </div>
                 </div>
               </div>
               }
