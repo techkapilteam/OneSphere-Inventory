@@ -497,6 +497,8 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['branch', 'Branch'],
       // 324 (user 2026-12-01): customer's Region from Customer Master (Internal
       // customers only; others = "Not specified") - Group by "Region Wise".
+      // 351 (user 2026-12-19): customer's Cluster from the Internal Branch master - Group by "Cluster Wise".
+      ['cluster', 'Cluster'],
       ['region', 'Region'],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['receivedAmount', 'Received', 'currency', true],

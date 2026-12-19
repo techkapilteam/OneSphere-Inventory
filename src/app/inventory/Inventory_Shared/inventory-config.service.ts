@@ -673,7 +673,20 @@ export interface CustomerItem {
   region?: string;
   // 325: Branch typed with Region when Internal is ticked.
   internal_branch?: string;
+  // 351: Internal Branch master row (Cluster -> Region -> Branch).
+  internal_branch_id?: number | null;
+  cluster?: string;
+  internal_branch_code?: string;
   status: string;
+}
+
+// 351: Internal Branch master row for the Customer Master dropdowns.
+export interface InternalBranchItem {
+  id: number;
+  cluster_name: string;
+  region_name: string;
+  branch_code: string;
+  branch_name: string;
 }
 
 export interface ProductItem {
@@ -1765,6 +1778,9 @@ export class InventoryConfigService {
       is_internal: !!this.value(item, 'is_internal', 'isInternal', false),
       region: this.value(item, 'region', 'region'),
       internal_branch: this.value(item, 'internal_branch', 'internalBranch'),
+      internal_branch_id: this.value(item, 'internal_branch_id', 'internalBranchId', null),
+      cluster: this.value(item, 'cluster', 'cluster'),
+      internal_branch_code: this.value(item, 'internal_branch_code', 'internalBranchCode'),
       status: this.value(item, 'status', 'status', 'active')
     };
   }
@@ -2255,6 +2271,31 @@ export class InventoryConfigService {
       this.http.put<ApiResponse<any>>(this.masterUrl(`customers/${id}/internal-region`), this.toApiValue(payload), { headers: this.headers() }),
       item => this.normalizeCustomer(item)
     );
+  }
+
+  // 351: Internal Branch master (Cluster -> Region -> Branch).
+  getInternalBranches(): Observable<ApiResponse<InternalBranchItem[]>> {
+    return this.mapArray(this.http.get<ApiResponse<any[]>>(
+      this.masterUrl('internal-branches'), { headers: this.headers() }
+    ), item => this.normalizeInternalBranch(item));
+  }
+
+  // 351: Customer Master '+' - add a branch to the shared list.
+  createInternalBranch(payload: { cluster_name: string; region_name: string; branch_code: string; branch_name: string }): Observable<ApiResponse<InternalBranchItem>> {
+    return this.mapItem(
+      this.http.post<ApiResponse<any>>(this.masterUrl('internal-branches'), this.toApiValue(payload), { headers: this.headers() }),
+      item => this.normalizeInternalBranch(item)
+    );
+  }
+
+  private normalizeInternalBranch(item: any): InternalBranchItem {
+    return {
+      id: Number(this.value(item, 'id', 'id', 0)),
+      cluster_name: this.value(item, 'cluster_name', 'clusterName', ''),
+      region_name: this.value(item, 'region_name', 'regionName', ''),
+      branch_code: this.value(item, 'branch_code', 'branchCode', ''),
+      branch_name: this.value(item, 'branch_name', 'branchName', '')
+    };
   }
 
   // ── Products ─────────────────────────────────────────────────────────────
