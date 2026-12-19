@@ -2067,6 +2067,16 @@ export class InventoryTransactionsService {
       //migration 300: Service Bundle line and its kit
       is_bundle: !!(i.isBundle ?? i.is_bundle),
       kit: (i.kit || []).map((k: any) => this.normSalesOrderKitItem(k)),
+       // 348: GST split of a Service Bundle line (snake_case like the other fields)
+      gst_split: (i.gstSplit ?? i.gst_split ?? []).map((g: any) => ({
+        sno: g.sno ?? null,
+        portion_name: g.portionName ?? g.portion_name ?? '',
+        share_pct: g.sharePct ?? g.share_pct ?? null,
+        gst_rate: g.gstRate ?? g.gst_rate ?? null,
+        hsn_sac_code: g.hsnSacCode ?? g.hsn_sac_code ?? '',
+        taxable_amount: g.taxableAmount ?? g.taxable_amount ?? null,
+        tax_amount: g.taxAmount ?? g.tax_amount ?? null,
+      })),
       amount: Number(i.amount || 0), remarks: i.remarks
     };
   }
