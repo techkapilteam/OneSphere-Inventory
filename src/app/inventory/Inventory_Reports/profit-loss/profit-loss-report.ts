@@ -259,21 +259,22 @@ export class ProfitLossReportComponent {
       doc.setLineWidth(line);
     };
 
-    // ---- heading (first page), as in the old print: no logo / address / CIN / GST.
-    // Previous: this.exportService.drawLetterhead(doc, this.reportTitle(), this.periodText());
-    const headRight = pageW - 12.4;
-    doc.setTextColor(0);
-    doc.setFontSize(headSize);
-    doc.setFont('helvetica', 'bold');
-    doc.text(this.companyName(), pageW / 2, 9.8, { align: 'center' });
-    doc.text(this.reportTitle(), pageW / 2, 16.3, { align: 'center' });
-    doc.text(formatDate(this.generatedTo() ?? this.toDate(), 'MMM-yy', 'en-US'), headRight, 16.3, { align: 'right' });
-    doc.setFont('helvetica', 'normal');
-    doc.text(this.branchName().toUpperCase(), headRight, 23.2, { align: 'right' });
-    // The old print was always whole months; here the dates can be part of a
-    // month, so the period is printed too.
-    doc.text(this.periodText(), margin + 1.5, 23.2);
-    let y = 25.2;
+    // ---- heading (first page): logo, company, address, CIN | GST, title,
+    // period and "Branch : ..." - the common Inventory letterhead (user
+    // 2026-12-19: keep logo and address). The grid below keeps the old print look.
+    // Previous (2026-12-17, old print heading without logo / address / CIN / GST):
+    // const headRight = pageW - 12.4;
+    // doc.setTextColor(0);
+    // doc.setFontSize(headSize);
+    // doc.setFont('helvetica', 'bold');
+    // doc.text(this.companyName(), pageW / 2, 9.8, { align: 'center' });
+    // doc.text(this.reportTitle(), pageW / 2, 16.3, { align: 'center' });
+    // doc.text(formatDate(this.generatedTo() ?? this.toDate(), 'MMM-yy', 'en-US'), headRight, 16.3, { align: 'right' });
+    // doc.setFont('helvetica', 'normal');
+    // doc.text(this.branchName().toUpperCase(), headRight, 23.2, { align: 'right' });
+    // doc.text(this.periodText(), margin + 1.5, 23.2);
+    // let y = 25.2;
+    let y = this.exportService.drawLetterhead(doc, this.reportTitle(), this.periodText());
 
     // Amounts and their month headings end on the same line, 2mm inside the column.
     const amountPad = { left: 0, right: 2 };
