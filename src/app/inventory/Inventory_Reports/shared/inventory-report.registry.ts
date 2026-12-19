@@ -608,6 +608,7 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     filters: [...baseFilters, 'hsnSac', 'productCategory', 'customerId', 'supplierId', 'status'],
     columns: cols([
       ['hsnSacCode', 'HSN/SAC Code'],
+      ['gstRate', 'GST Rate %', 'number'], 
       ['description', 'Description'],
       ['quantity', 'Quantity', 'number', true],
       ['taxableValue', 'Taxable Value', 'currency', true],

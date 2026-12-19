@@ -7,11 +7,10 @@ import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Observable, Subject, catchError, concatMap, debounceTime, distinctUntilChanged, forkJoin, from, map, of, switchMap, tap } from 'rxjs';
-import { ApiResponse, AttributeItem, BomItem, BomLineItem, PriceListItem, WorkCenterItem, AttributeValueItem, BranchInvItem, CategoryItem, ChannelPartnerItem, ContactItem, CustomerItem, GstRateGuide, HsnSacItem, InventoryConfigService, PaymentTermItem, ProductApplicableVariant, ProductBundleItem, ProductItem, ProductTypeItem, ProductUomConversion, ProductVariantStockAttribute, ProductVariantStockControl, SegmentItem, SerialPolicyItem, TaxCodeSuggestion, UomItem, VariantCombinationRow, VariantItem, VendorItem, WarehouseItem } from '../inventory-config.service';
+import { ApiResponse, AttributeItem, BomItem, BomLineItem, PriceListItem, WorkCenterItem, AttributeValueItem, BranchInvItem, CategoryItem, ChannelPartnerItem, ContactItem, CustomerItem, GstRateGuide, HsnSacItem, InventoryConfigService, PaymentTermItem, ProductApplicableVariant, ProductBundleItem, ProductItem, ProductTypeItem, ProductUomConversion, ProductVariantStockAttribute, ProductVariantStockControl, SegmentItem, SerialPolicyItem, TaxCodeSuggestion, UomItem, VariantCombinationRow, VariantItem, VendorItem, WarehouseItem,ProductGstSplitRow } from '../inventory-config.service';
 import { AvailableStock, InventoryTransactionsService, PurchaseRefDoc, ServiceBundleConsumption, TransportDetails, UinRegistrationRow, UinRegistrationSaveItem, IdentifierRegistrationRow, IdentifierRegistrationSaveItem, RegistrationPolicyOption } from '../inventory-transactions.service';
 import { applyInventoryTextCase, inventoryTextCaseForField, inventoryTextCaseForLineColumn, toInventoryTitleCase } from '../inventory-text-case.util';
-// Previous: import { InventoryExportService } from '../inventory-export.service';
-import { InventoryExportDocument, InventoryExportService } from '../inventory-export.service';
+import { InventoryExportDocument, InventoryExportService,InventoryExportTable } from '../inventory-export.service';
 import { rupeesInWords } from '../inventory-amount-in-words';
 import { InvoiceBankDetails, PaymentsService } from '../payments.service';
 import { CommonService } from '../../../core/services/Common/common.service';
@@ -105,6 +104,8 @@ interface GridExportPayload {
   signatureBlock?: boolean;
   signatures?: string[];
   boldCellSegments?: { column: number; byRow: Array<string | undefined> };
+    /** 348: extra ruled tables under the grid (Sales Invoice: tax summary by HSN/SAC and rate). */
+  trailingTables?: InventoryExportTable[];
 }
 
 export interface PriceHintView {
@@ -589,6 +590,63 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   readonly gstGuideLoading = signal(false);
   private readonly taxCodeSearch$ = new Subject<{ query: string; category: string; autoPick: boolean }>();
   private guidePortalHost?: HTMLElement;
+
+    // 348: GST split of a Service Bundle (Product Master default for SO / SI lines)
+  readonly gstSplitOn = signal(false);
+  readonly gstSplitRows = signal<Array<{ portion_name: string; share_pct: number | null; gst_rate: number | null; hsn_sac_code: string }>>([]);
+  readonly gstSplitSectionExpanded = signal(true);
+  readonly gstSplitTotal = computed(() =>
+    Math.round(this.gstSplitRows().reduce((s, r) => s + (Number(r.share_pct) || 0), 0) * 10000) / 10000);
+
+  onGstSplitToggle(on: boolean): void {
+    this.gstSplitOn.set(on);
+        if (on && !this.gstSplitRows().length) {
+      // starting rows: only the names, and the product's own HSN for Goods;
+      // share % and GST % are filled in by the user (no fixed 70 / 30)
+      const f = this.formValues();
+      const hsn = (this.hsnSacCode().trim() || String(f['hsnSac'] ?? f['hsnSacCode'] ?? '')).trim();
+      this.gstSplitRows.set([
+        { portion_name: 'Goods',   share_pct: null, gst_rate: null, hsn_sac_code: hsn },
+        { portion_name: 'Service', share_pct: null, gst_rate: null, hsn_sac_code: '' }
+      ]);
+    }
+  }
+
+  addGstSplitRow(): void {
+    const left = Math.max(0, Math.round((100 - this.gstSplitTotal()) * 10000) / 10000);
+    this.gstSplitRows.update(rows => [...rows, { portion_name: '', share_pct: left || null, gst_rate: null, hsn_sac_code: '' }]);
+  }
+
+  updateGstSplitRow(index: number, patch: Partial<{ portion_name: string; share_pct: number | null; gst_rate: number | null; hsn_sac_code: string }>): void {
+    this.gstSplitRows.update(rows => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+
+  removeGstSplitRow(index: number): void {
+    this.gstSplitRows.update(rows => rows.filter((_, i) => i !== index));
+  }
+
+    gstSplitPayload(): any[] {
+    // same check as bundle_composition in the payload builder
+    if (this.formValues()['productNatureName'] !== 'Service Bundle' || !this.gstSplitOn()) return [];
+    return this.gstSplitRows().map(r => ({
+      portion_name: String(r.portion_name ?? '').trim(),
+      share_pct: r.share_pct === null || r.share_pct === undefined ? null : Number(r.share_pct),
+      gst_rate: r.gst_rate === null || r.gst_rate === undefined ? null : Number(r.gst_rate),
+      hsn_sac_code: String(r.hsn_sac_code ?? '').trim()
+    }));
+  }
+
+  // fill from a saved product (API returns gstSplit, camelCase)
+  private loadGstSplitFrom(record: any): void {
+    const rows = (record?.gstSplit ?? record?.gst_split ?? []) as any[];
+    this.gstSplitRows.set(rows.map(r => ({
+      portion_name: r.portionName ?? r.portion_name ?? '',
+      share_pct: r.sharePct ?? r.share_pct ?? null,
+      gst_rate: r.gstRate ?? r.gst_rate ?? null,
+      hsn_sac_code: r.hsnSacCode ?? r.hsn_sac_code ?? ''
+    })));
+    this.gstSplitOn.set(rows.length > 0);
+  }
 
   // ── API form-capture state ────────────────────────────────────────────────
   readonly genericNameValue = signal('');
@@ -2180,7 +2238,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       this.loadGstGuide();
     }
         // 346b: Sales / Purchase Invoice charge GST dropdown reads the GST rate master
-    if (this.config?.key === 'salesInvoice' || this.config?.key === 'purchaseInvoice') {
+    // 348: Product Master GST split dropdown too
+    if (this.config?.key === 'salesInvoice' || this.config?.key === 'purchaseInvoice'
+        || this.config?.key === 'productServiceMaster' || this.config?.key === 'salesOrder') {
       this.loadGstGuide();
     }
     // UIN Registration: load the units waiting for a UIN when the screen opens
@@ -6497,11 +6557,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         : 'Map contact person in Branch Master for selected branch';
     }
 
-    // BOM Master and the four Production screens list only Finished /
-    // Semi-Finished products as an output, and Raw Material / Semi-Finished as an
-    // input. When nothing in Product Master carries those natures the dropdown
-    // is empty, which reads as a broken screen — say what is missing and where
-    // it is fixed instead, the same way the Purchase Requisition hint above does.
+    
     if (this.config?.key === 'bomMaster' || this.isManufacturingTransactionKey()) {
       const manufacturingKey = this.compactKey(field.key);
       if ((manufacturingKey === 'finishedproduct' || manufacturingKey === 'forfinishedproduct')
@@ -9242,35 +9298,156 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return this.gridDateDisplay(text);
   }
 
-  // Previous: private salesInvoiceDocumentRows(record: any): string[][] {
-  // GST tax-invoice grid as on the old ACE TECH sale invoice: S.No | Product
-  // Description (batch number under it) | HSN/SAC | Qty | Rate | Amount |
-  // Disc. | Taxable Value | CGST Rate %/Amount | SGST Rate %/Amount (or IGST)
-  // | TOTAL, plus the Total row. UOM / MRP / Selling Price no longer print.
-  // Previous columns: S.No | Product / Service | HSN/SAC Code | Qty | UOM |
-  // Rate (Rs.) | MRP | Selling Price | Disc % | Taxable Value | GST % |
-  // CGST Amt | SGST Amt (or IGST Amt) | Amount (Rs.)
-  // withSerials: the line's serial nos print (bold, in brackets) under the
-  // product name — Sales Invoice only; Sales Return shares these rows without.
-  // sortByName: lines print A→Z by product name with S.No renumbered 1..n
-  // (Sales Invoice only, user request 2026-11-18). The CGST/SGST split is still
-  // worked out in entry order first so each line's odd paisa matches the DB.
-  // Previous: private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials = false): { rows: string[][]; totalRow: string[] } {
-  private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials = false, sortByName = false): { rows: string[][]; totalRow: string[] } {
+  
+  // private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials = false, sortByName = false): { rows: string[][]; totalRow: string[] } {
+  //   const sum = { gross: 0, discount: 0, taxable: 0, cgst: 0, sgst: 0, total: 0 };
+  //   const splitGst = this.gstLineSplitter();
+  //   const builtRows: string[][] = (record?.items || []).map((item: any, index: number) => {
+  //     // Product-wise GST: taxable value and CGST/SGST (or IGST) amount per line.
+  //     // SGST = tax - CGST so the two halves always add up to the line tax.
+  //     const { taxable, tax } = this.salesInvoiceLineTax(item);
+  //     // Previous: const cgst = isInterstate ? tax : Math.round((tax / 2) * 100) / 100;
+  //     // Previous: const sgst = isInterstate ? 0 : tax - cgst;
+  //     // Odd paisa alternates between CGST and SGST so the column totals match
+  //     // the backend CGST/SGST posting (was always CGST: INV-CP-00045 printed
+  //     // 4,711.35 / 4,711.32 against 4,711.34 / 4,711.33 in the database).
+  //     const lineGst = isInterstate ? { cgst: tax, sgst: 0 } : splitGst(tax);
+  //     const cgst = lineGst.cgst;
+  //     const sgst = lineGst.sgst;
+  //     const qty = Number(item?.qty ?? 0) || 0;
+  //     const gross = qty * (Number(item?.rate ?? 0) || 0);
+  //     const discount = gross * (Number(item?.discount_pct ?? item?.discountPct ?? 0) || 0) / 100;
+  //     const lineTotal = Number(item?.amount ?? 0) || taxable + tax;
+  //     const gstRate = Number(item?.gst_rate ?? item?.gstRate ?? 0) || 0;
+  //     const halfRate = String(Math.round((gstRate / 2) * 100) / 100);
+  //     const batchNo = this.grnExpandedValue(item, 'batch_no', 'batchNo');
+  //     sum.gross += gross;
+  //     sum.discount += discount;
+  //     sum.taxable += taxable;
+  //     sum.cgst += cgst;
+  //     sum.sgst += sgst;
+  //     sum.total += lineTotal;
+  //     return [
+  //       String(index + 1),
+  //       // Previous: [this.purchaseInvoiceItemName(item), batchNo ? `BATCH NUMBER : ${batchNo}` : ''].filter(Boolean).join('\n'),
+  //       // Previous: [this.salesInvoicePrintItemName(this.purchaseInvoiceItemName(item)), batchNo ? `BATCH NUMBER : ${batchNo}` : ''].filter(Boolean).join('\n'),
+  //       [
+  //         this.salesInvoicePrintItemName(this.purchaseInvoiceItemName(item)),
+  //         withSerials ? this.documentSerialText(item) : '',
+  //         batchNo ? `BATCH NUMBER : ${batchNo}` : ''
+  //       ].filter(Boolean).join('\n'),
+  //       this.purchaseInvoiceItemHsn(item),
+  //       Number.isInteger(qty) ? String(qty) : this.moneyValue(qty),
+  //       this.moneyValue(item?.rate ?? 0),
+  //       this.moneyValue(gross),
+  //       this.moneyValue(discount),
+  //       this.moneyValue(taxable),
+  //       ...(isInterstate
+  //         ? [String(gstRate), this.moneyValue(cgst)]
+  //         : [halfRate, this.moneyValue(cgst), halfRate, this.moneyValue(sgst)]),
+  //       this.moneyValue(lineTotal)
+  //     ];
+  //   });
+  //   const productName = (row: string[]) => String(row[1] || '').split('\n')[0].trim();
+  //   const rows = sortByName
+  //     ? [...builtRows]
+  //         .sort((a, b) => productName(a).localeCompare(productName(b), undefined, { sensitivity: 'base', numeric: true }))
+  //         .map((row, index) => [String(index + 1), ...row.slice(1)])
+  //     : builtRows;
+
+  //       // 338: each charge prints as its own line after the items (SAC, taxable, GST)
+  //   const chargeRows: string[][] = this.siRecordCharges(record).map((c, k) => {
+  //     const lineGst = isInterstate ? { cgst: c.tax, sgst: 0 } : splitGst(c.tax);
+  //     const halfRate = String(Math.round((c.rate / 2) * 100) / 100);
+  //     sum.gross += c.amount;
+  //     sum.taxable += c.amount;
+  //     sum.cgst += lineGst.cgst;
+  //     sum.sgst += lineGst.sgst;
+  //     sum.total += c.total;
+  //     return [
+  //       String(rows.length + k + 1),
+  //       c.name,
+  //       c.sac,
+  //       '', '',
+  //       this.moneyValue(c.amount),
+  //       this.moneyValue(0),
+  //       this.moneyValue(c.amount),
+  //       ...(isInterstate
+  //         ? [String(c.rate), this.moneyValue(lineGst.cgst)]
+  //         : [halfRate, this.moneyValue(lineGst.cgst), halfRate, this.moneyValue(lineGst.sgst)]),
+  //       this.moneyValue(c.total)
+  //     ];
+  //   });
+
+  //   const totalRow = [
+  //     'Total', '', '', '', '',
+  //     this.moneyValue(sum.gross),
+  //     this.moneyValue(sum.discount),
+  //     this.moneyValue(sum.taxable),
+  //     ...(isInterstate
+  //       ? ['', this.moneyValue(sum.cgst)]
+  //       : ['', this.moneyValue(sum.cgst), '', this.moneyValue(sum.sgst)]),
+  //     this.moneyValue(sum.total)
+  //   ];
+  //   return { rows: [...rows, ...chargeRows], totalRow };
+  // }
+
+
+
+
+  // One-off print-only rename (user request 2026-11-07): the product master
+  // keeps its full name, but the Sales Invoice print/PDF drops the "3" from
+  // "Hobby wing X6 plus G2 motors- 3 cw". Add other products here if needed.
+  
+
+private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials = false, sortByName = false):
+    { rows: string[][]; totalRow: string[]; serialByRow: Array<string | undefined> } {
     const sum = { gross: 0, discount: 0, taxable: 0, cgst: 0, sgst: 0, total: 0 };
     const splitGst = this.gstLineSplitter();
-    const builtRows: string[][] = (record?.items || []).map((item: any, index: number) => {
+    const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    // 348: portions of a Service Bundle line with a GST split (API camelCase or snake_case)
+    const portionsOf = (item: any) => ((item?.gst_split ?? item?.gstSplit ?? []) as any[]).map(g => ({
+      name: String(g?.portion_name ?? g?.portionName ?? ''),
+      share: Number(g?.share_pct ?? g?.sharePct ?? 0) || 0,
+      rate: Number(g?.gst_rate ?? g?.gstRate ?? 0) || 0,
+      hsn: String(g?.hsn_sac_code ?? g?.hsnSacCode ?? ''),
+      taxable: Number(g?.taxable_amount ?? g?.taxableAmount ?? 0) || 0,
+      tax: Number(g?.tax_amount ?? g?.taxAmount ?? 0) || 0
+    }));
+
+    const groups = (record?.items || []).map((item: any) => {
       // Product-wise GST: taxable value and CGST/SGST (or IGST) amount per line.
-      // SGST = tax - CGST so the two halves always add up to the line tax.
       const { taxable, tax } = this.salesInvoiceLineTax(item);
-      // Previous: const cgst = isInterstate ? tax : Math.round((tax / 2) * 100) / 100;
-      // Previous: const sgst = isInterstate ? 0 : tax - cgst;
-      // Odd paisa alternates between CGST and SGST so the column totals match
-      // the backend CGST/SGST posting (was always CGST: INV-CP-00045 printed
-      // 4,711.35 / 4,711.32 against 4,711.34 / 4,711.33 in the database).
-      const lineGst = isInterstate ? { cgst: tax, sgst: 0 } : splitGst(tax);
-      const cgst = lineGst.cgst;
-      const sgst = lineGst.sgst;
+      const portions = portionsOf(item);
+      const portionRows: string[][] = [];
+      let cgst: number;
+      let sgst: number;
+      if (portions.length) {
+        // 348: each portion with its own HSN / rate; the line's CGST/SGST = sum of its portions
+        cgst = 0; sgst = 0;
+        portions.forEach(p => {
+          const g = isInterstate ? { cgst: p.tax, sgst: 0 } : splitGst(p.tax);
+          cgst += g.cgst; sgst += g.sgst;
+          const half = String(Math.round((p.rate / 2) * 100) / 100);
+          portionRows.push([
+            '',
+            `- ${p.name}${p.share ? ` (${p.share}%)` : ''}`,
+            p.hsn,
+            '', '', '', '',
+            this.moneyValue(p.taxable),
+            ...(isInterstate
+              ? [String(p.rate), this.moneyValue(g.cgst)]
+              : [half, this.moneyValue(g.cgst), half, this.moneyValue(g.sgst)]),
+            ''
+          ]);
+        });
+        cgst = r2(cgst); sgst = r2(sgst);
+      } else {
+        // Odd paisa alternates between CGST and SGST (see gstLineSplitter).
+        const lineGst = isInterstate ? { cgst: tax, sgst: 0 } : splitGst(tax);
+        cgst = lineGst.cgst;
+        sgst = lineGst.sgst;
+      }
       const qty = Number(item?.qty ?? 0) || 0;
       const gross = qty * (Number(item?.rate ?? 0) || 0);
       const discount = gross * (Number(item?.discount_pct ?? item?.discountPct ?? 0) || 0) / 100;
@@ -9278,41 +9455,48 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       const gstRate = Number(item?.gst_rate ?? item?.gstRate ?? 0) || 0;
       const halfRate = String(Math.round((gstRate / 2) * 100) / 100);
       const batchNo = this.grnExpandedValue(item, 'batch_no', 'batchNo');
+      const split = portions.length > 0;
       sum.gross += gross;
       sum.discount += discount;
       sum.taxable += taxable;
       sum.cgst += cgst;
       sum.sgst += sgst;
       sum.total += lineTotal;
-      return [
-        String(index + 1),
-        // Previous: [this.purchaseInvoiceItemName(item), batchNo ? `BATCH NUMBER : ${batchNo}` : ''].filter(Boolean).join('\n'),
-        // Previous: [this.salesInvoicePrintItemName(this.purchaseInvoiceItemName(item)), batchNo ? `BATCH NUMBER : ${batchNo}` : ''].filter(Boolean).join('\n'),
-        [
-          this.salesInvoicePrintItemName(this.purchaseInvoiceItemName(item)),
-          withSerials ? this.documentSerialText(item) : '',
-          batchNo ? `BATCH NUMBER : ${batchNo}` : ''
-        ].filter(Boolean).join('\n'),
-        this.purchaseInvoiceItemHsn(item),
+      const serial = withSerials ? this.documentSerialText(item) : '';
+      const main = [
+        '',
+        [this.salesInvoicePrintItemName(this.purchaseInvoiceItemName(item)), serial, batchNo ? `BATCH NUMBER : ${batchNo}` : '']
+          .filter(Boolean).join('\n'),
+        split ? '' : this.purchaseInvoiceItemHsn(item),          // 348: HSN / rate are on the portions
         Number.isInteger(qty) ? String(qty) : this.moneyValue(qty),
         this.moneyValue(item?.rate ?? 0),
         this.moneyValue(gross),
         this.moneyValue(discount),
         this.moneyValue(taxable),
         ...(isInterstate
-          ? [String(gstRate), this.moneyValue(cgst)]
-          : [halfRate, this.moneyValue(cgst), halfRate, this.moneyValue(sgst)]),
+          ? [split ? '' : String(gstRate), this.moneyValue(cgst)]
+          : [split ? '' : halfRate, this.moneyValue(cgst), split ? '' : halfRate, this.moneyValue(sgst)]),
         this.moneyValue(lineTotal)
       ];
+      return { main, portionRows, serial: serial || undefined };
     });
-    const productName = (row: string[]) => String(row[1] || '').split('\n')[0].trim();
-    const rows = sortByName
-      ? [...builtRows]
-          .sort((a, b) => productName(a).localeCompare(productName(b), undefined, { sensitivity: 'base', numeric: true }))
-          .map((row, index) => [String(index + 1), ...row.slice(1)])
-      : builtRows;
 
-        // 338: each charge prints as its own line after the items (SAC, taxable, GST)
+    const productName = (row: string[]) => String(row[1] || '').split('\n')[0].trim();
+    const ordered = sortByName
+      ? [...groups].sort((a: any, b: any) => productName(a.main).localeCompare(productName(b.main), undefined, { sensitivity: 'base', numeric: true }))
+      : groups;
+
+    // S.No on the product rows only; a split line's portion rows follow it.
+    // serialByRow: the serial text of each PRINTED row, for the bold serial line.
+    const rows: string[][] = [];
+    const serialByRow: Array<string | undefined> = [];
+    ordered.forEach((g: any, index: number) => {
+      rows.push([String(index + 1), ...g.main.slice(1)]);
+      serialByRow.push(g.serial);
+      g.portionRows.forEach((r: string[]) => { rows.push(r); serialByRow.push(undefined); });
+    });
+
+    // 338: each charge prints as its own line after the items (SAC, taxable, GST)
     const chargeRows: string[][] = this.siRecordCharges(record).map((c, k) => {
       const lineGst = isInterstate ? { cgst: c.tax, sgst: 0 } : splitGst(c.tax);
       const halfRate = String(Math.round((c.rate / 2) * 100) / 100);
@@ -9322,7 +9506,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       sum.sgst += lineGst.sgst;
       sum.total += c.total;
       return [
-        String(rows.length + k + 1),
+        String(ordered.length + k + 1),
         c.name,
         c.sac,
         '', '',
@@ -9346,12 +9530,81 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         : ['', this.moneyValue(sum.cgst), '', this.moneyValue(sum.sgst)]),
       this.moneyValue(sum.total)
     ];
-    return { rows: [...rows, ...chargeRows], totalRow };
+    return {
+      rows: [...rows, ...chargeRows],
+      totalRow,
+      serialByRow: [...serialByRow, ...chargeRows.map(() => undefined)]
+    };
+  }
+  
+    /** 348: tax summary by HSN/SAC and rate, printed under the items when the invoice has a GST-split line. */
+  private salesInvoiceHsnSummary(record: any, isInterstate: boolean): InventoryExportTable | undefined {
+    const items: any[] = record?.items || [];
+    const splitOf = (item: any) => (item?.gst_split ?? item?.gstSplit ?? []) as any[];
+    if (!items.some(i => splitOf(i).length)) return undefined;
+
+    const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const map = new Map<string, { hsn: string; rate: number; taxable: number; tax: number }>();
+    const add = (hsn: string, rate: number, taxable: number, tax: number) => {
+      const key = `${hsn}|${rate}`;
+      const row = map.get(key) || { hsn, rate, taxable: 0, tax: 0 };
+      row.taxable += taxable;
+      row.tax += tax;
+      map.set(key, row);
+    };
+    items.forEach(item => {
+      const portions = splitOf(item);
+      if (portions.length) {
+        portions.forEach(g => add(
+          String(g?.hsn_sac_code ?? g?.hsnSacCode ?? ''),
+          Number(g?.gst_rate ?? g?.gstRate ?? 0) || 0,
+          Number(g?.taxable_amount ?? g?.taxableAmount ?? 0) || 0,
+          Number(g?.tax_amount ?? g?.taxAmount ?? 0) || 0));
+      } else {
+        const { taxable, tax } = this.salesInvoiceLineTax(item);
+        add(this.purchaseInvoiceItemHsn(item), Number(item?.gst_rate ?? item?.gstRate ?? 0) || 0, taxable, tax);
+      }
+    });
+    this.siRecordCharges(record).forEach(c => add(String(c.sac || ''), Number(c.rate) || 0, Number(c.amount) || 0, Number(c.tax) || 0));
+
+    const list = [...map.values()].sort((a, b) => a.hsn.localeCompare(b.hsn) || a.rate - b.rate);
+    const tot = { taxable: 0, cgst: 0, sgst: 0, tax: 0 };
+    const rows = list.map(x => {
+      const taxable = r2(x.taxable);
+      const tax = r2(x.tax);
+      const cgst = isInterstate ? 0 : r2(tax / 2);
+      const sgst = isInterstate ? 0 : r2(tax - cgst);
+      tot.taxable += taxable; tot.cgst += cgst; tot.sgst += sgst; tot.tax += tax;
+      const half = String(Math.round((x.rate / 2) * 100) / 100);
+      return [
+        x.hsn || '-',
+        this.moneyValue(taxable),
+        ...(isInterstate
+          ? [String(x.rate), this.moneyValue(tax)]
+          : [half, this.moneyValue(cgst), half, this.moneyValue(sgst)]),
+        this.moneyValue(tax)
+      ];
+    });
+    return {
+      columns: ['HSN/SAC', 'Taxable Value', ...(isInterstate ? ['Rate %', 'Amount'] : ['Rate %', 'Amount', 'Rate %', 'Amount']), 'Total Tax'],
+      columnGroups: [
+        ['HSN/SAC', 1], ['Taxable Value', 1],
+        ...(isInterstate ? [['IGST', 2]] : [['CGST', 2], ['SGST', 2]]) as Array<[string, number]>,
+        ['Total Tax', 1]
+      ],
+      rows,
+      totalRow: [
+        'Total',
+        this.moneyValue(r2(tot.taxable)),
+        ...(isInterstate
+          ? ['', this.moneyValue(r2(tot.tax))]
+          : ['', this.moneyValue(r2(tot.cgst)), '', this.moneyValue(r2(tot.sgst))]),
+        this.moneyValue(r2(tot.tax))
+      ],
+      boldColumns: [0]
+    };
   }
 
-  // One-off print-only rename (user request 2026-11-07): the product master
-  // keeps its full name, but the Sales Invoice print/PDF drops the "3" from
-  // "Hobby wing X6 plus G2 motors- 3 cw". Add other products here if needed.
   private salesInvoicePrintItemName(name: string): string {
     const printNames: Record<string, string> = {
       'hobby wing x6 plus g2 motors- 3 cw': 'Hobby wing X6 plus G2 motors- cw'
@@ -9419,15 +9672,6 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const customer = this.customerForRecord(record);
     const customerName = String(record.customer_name || record.customerName || customer?.customer_name || '');
     const customerGstin = String(record.customer_gstin || record.customerGstin || this.partyPrimaryGstin(customer) || '').trim();
-    // Previous: const customerState = String(customer?.state || this.partyPrimaryState(customer)
-    //   || record.place_of_supply || record.placeOfSupply || '').trim();
-    // State from the GSTIN's first two digits too, when the master has none.
-    // const customerState = String(customer?.state || this.partyPrimaryState(customer)
-    //   || this.gstStateNameFromGstin(customerGstin)
-    //   || record.place_of_supply || record.placeOfSupply || '').trim();
-    // const customerStateCode = this.gstStateCode(customerGstin, customerState);
-
-
     const placeOfSupply = String(record.place_of_supply || record.placeOfSupply || '').trim();
     const customerState = placeOfSupply || String(customer?.state || this.partyPrimaryState(customer)
       || this.gstStateNameFromGstin(customerGstin) || '').trim();
@@ -9439,18 +9683,11 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const deliveryAddress = String(record.delivery_address || record.deliveryAddress || '').trim()
       || this.partyFullAddress(customer);
     const bank = this.invoiceBankDetails();
-    // Previous: const columns = ['#', 'Product / Service', 'HSN', 'Qty', 'UOM', 'Rate (Rs.)', 'MRP', 'Selling Price', 'Disc %', 'GST %', 'Amount (Rs.)'];
-    // Previous: const rows = this.salesInvoiceDocumentRows(record);
+    
     const lineIsInterstate = this.salesInvoiceFinancials(record).isInterstate;
-    // Previous: const { columns, rows } = this.withoutEmptyPriceColumns(
-    //   record?.items || [],
-    //   ['S.No', 'Product / Service', 'HSN/SAC Code', 'Qty', 'UOM', 'Rate (Rs.)', 'MRP', 'Selling Price', 'Disc %', 'Taxable Value', 'GST %',
-    //     ...(lineIsInterstate ? ['IGST Amt'] : ['CGST Amt', 'SGST Amt']), 'Amount (Rs.)'],
-    //   this.salesInvoiceDocumentRows(record, lineIsInterstate)
-    // );
-    // Previous: const { rows, totalRow } = this.salesInvoiceDocumentRows(record, lineIsInterstate);
-    // Previous: const { rows, totalRow } = this.salesInvoiceDocumentRows(record, lineIsInterstate, true);
-    const { rows, totalRow } = this.salesInvoiceDocumentRows(record, lineIsInterstate, true, true);
+    
+    const { rows, totalRow, serialByRow } = this.salesInvoiceDocumentRows(record, lineIsInterstate, true, true);
+    const hsnSummary = rows.length ? this.salesInvoiceHsnSummary(record, lineIsInterstate) : undefined;   // 348
     const columns = ['S.No', 'Product Description', 'HSN/SAC Code', 'Qty', 'Rate', 'Amount', 'Disc.', 'Taxable Value',
       ...(lineIsInterstate ? ['Rate %', 'Amount'] : ['Rate %', 'Amount', 'Rate %', 'Amount']), 'TOTAL'];
     const columnGroups: Array<[string, number]> = [
@@ -9462,111 +9699,57 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const exportRows = rows.length ? rows : fallbackRows;
     const totals = this.salesInvoiceFinancials(record);
     const soReference = String(record.so_number || record.soNumber || record.reference_no || record.referenceNo || 'Direct');
-    // The print lays fields out two per row (left | right) and drops empty
-    // ones, so every field up to State carries a '-' fallback to keep the
-    // columns fixed: GSTIN No prints under Customer, Bill To / Ship To share
-    // a row, and State prints under Ship To.
+   
     const fields: Array<[string, string]> = [
       ['Invoice No', docNo || '-'],
-      // Previous: ['Invoice Date', this.gridDateDisplay(String(record.doc_date || record.docDate || ''))],
-      // Previous: ['Due Date', this.gridDateDisplay(String(record.due_date || record.dueDate || ''))],
+      
       ['Invoice Date', this.fullYearDateDisplay(record.doc_date || record.docDate) || '-'],
-      // Due Date removed from the PDF (user request 2026-11-16); the fields are
-      // re-paired so Bill To / Ship To and State / State Code stay side by side.
-      // Previous: ['Due Date', this.fullYearDateDisplay(record.due_date || record.dueDate) || '-'],
-      // Previous order: Customer, Customer Phone, GSTIN No, ..., SO Reference last.
+      
       ['Customer', customerName || '-'],
       ['GSTIN No', customerGstin || '-'],
       ['Customer Phone', String(customer?.mobile || '').trim() || '-'],
       ['SO Reference', soReference],
-      // Previous: ['Customer Address', this.partyFullAddress(customer)],
-      // Delivery Address entered on the invoice (customer master address when
-      // none was entered); Ship Address falls back to the delivery address.
-      // Previous: ['Delivery Address', deliveryAddress || '-'],
-      // Addresses print in Title Case so the address line and City / District
-      // don't mix small and capital letters.
-      // Previous: ['Bill To Address', deliveryAddress || '-'],
-      // Previous position of Bill To / Ship To: here, before State (2026-11-17:
-      // moved to the end so the boxed addresses sit just above the grid).
-      // Previous position: after GSTIN No.
-      // Place of Supply not required on the print.
-      // ['Place of Supply', String(record.place_of_supply || record.placeOfSupply || '').trim() || '-'],
+     
       ['State', customerState || '-'],
       ['State Code', customerStateCode || '-'],
       ['Warehouse', warehouseName],
       ['Vehicle No', String(record.vehicle_no || record.vehicleNo || '')],
-      // Previous: ['Ship Address', String(record.ship_address || record.shipAddress || '').trim() || deliveryAddress || '-'],
-      // Previous: ['Ship To Address', String(record.ship_address || record.shipAddress || '').trim() || deliveryAddress || '-'],
-      // Previous: ['Bill To Address', toInventoryTitleCase(deliveryAddress) || '-'],
-      // Previous: ['Ship To Address', toInventoryTitleCase(String(record.ship_address || record.shipAddress || '').trim() || deliveryAddress) || '-']
-      // Each address line trimmed: a saved line starting with a space
-      // (" 8466999698, Hyd, …") printed indented in the box.
+      
       ['Bill To Address', tidyAddressLines(toInventoryTitleCase(deliveryAddress)) || '-'],
       ['Ship To Address', tidyAddressLines(toInventoryTitleCase(String(record.ship_address || record.shipAddress || '').trim() || deliveryAddress)) || '-']
-      // Previous: ['SO Reference', soReference] (moved up beside Customer Phone)
-      // Payment Terms not required on the print.
-      // ['Payment Terms', String(record.payment_terms || record.paymentTerms || '')]
-      // Header 'Status' removed from the Sales Invoice print.
-      // Previous: ['Status', toInventoryTitleCase(String(record.status || 'draft'))],
-      // Header 'Total' removed - the amount already prints as Grand Total below the grid.
-      // Previous: ['Total', this.formatCurrency(totals.total)]
-      // Previous: ['Total', this.invoiceGrandTotalText(totals.total)]
+      
     ];
-    // Headings as before (user's choice), printed in the ruled box beside the
-    // amount in words; Previous Balance is added under Grand Total at print
-    // time (withSalesInvoicePreviousBalance).
-    // Previous (old-invoice headings): Total Amount Before Tax, CGST / SGST (or
-    // IGST), Total Tax Amount, Total Amount After Tax, Round Off, Total.
+    
     const summaryRows: Array<[string, string]> = [
       ['Sub total', this.moneyValue(totals.gross)],
       ['Discount', totals.discount ? `-${this.moneyValue(totals.discount)}` : this.moneyValue(0)],
       ['Taxable amount', this.moneyValue(totals.taxable)],
-      // User's list: one IGST row carrying the whole tax, no CGST / SGST rows
-      // and no Round off row (Grand Total already includes any round off).
-      // Previous: CGST + SGST rows (IGST only when inter-state), then
-      // 'Round off' when non-zero.
-      // Previous: ['IGST', this.moneyValue(totals.tax)]
-      // Same-state customer (e.g. Telangana) -> CGST + SGST; other state -> IGST,
-      // using the same check as the item grid columns.
+      
       ...(totals.isInterstate
         ? [['IGST', this.moneyValue(totals.igst)]]
         : [['CGST', this.moneyValue(totals.cgst)], ['SGST', this.moneyValue(totals.sgst)]]) as Array<[string, string]>,
-      // Round off row removed again from the SI PDF (user request 2026-11-19).
-      // Previous: ['Round off', this.moneyValue(totals.roundOff)]
-      // Round off back above Grand Total (user request 2026-11-19, later), signed
-      // like the screen footer: +0.40 / -0.40 (0.00 when none).
+      
       ['Round off', totals.roundOff
         ? `${totals.roundOff < 0 ? '-' : '+'}${this.moneyValue(Math.abs(totals.roundOff))}`
         : this.moneyValue(0)]
     ];
     return {
-      // Previous: title: `Sales Invoice - ${docNo || 'Selected Record'}`,
-      // Previous: title: `Tax Invoice - ${docNo || 'Selected Record'}`,
+     
       title: 'Tax Invoice',
       fields,
       columns: exportColumns,
       rows: exportRows,
       columnGroups: rows.length ? columnGroups : undefined,
       totalRow: rows.length ? totalRow : undefined,
-      // Previous: summary: [...summaryRows, ['Grand Total', this.formatCurrency(totals.total)]] as Array<[string, string]>,
-      // Previous: summary: [...summaryRows, ['Total', this.moneyValue(totals.total)]],
-      // Previous: summary: [...summaryRows, ['Grand Total', this.invoiceGrandTotalText(totals.total)]],
-      // Grand Total always with paise, e.g. 15,207.00 (user request 2026-11-19).
+      
       summary: [...summaryRows, ['Grand Total', this.moneyValue(totals.total)]],
       notes: String(record.customer_notes || record.customerNotes || ''),
       notesLabel: 'Notes',
-      // Test point 16: Grand Total in words (same helper as Purchase Invoice).
-      // Previous: amountInWords: rupeesInWords(totals.total),  (all capitals)
-      // Previous: amountInWords: rupeesInWords(totals.total).toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()),
-      // Capitals again, as on the old invoice, in the box beside the totals.
-      // Previous: amountInWords: rupeesInWords(totals.total),
-      // Title Case: "Rupees Three Hundred And Fifty Four Only".
+    
       amountInWords: rupeesInWords(totals.total).toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()),
       amountInWordsPosition: 'box',
       terms: SALES_INVOICE_TERMS,
-      // Previous order: Bank Name, Branch Name, Account No, IFSC CODE.
-      // Account Name = login company name from session storage (CompanyDetails),
-      // same source as the letterhead.
+      
       bankDetails: [
         ['Account Name', String(this.exportService.companyDetails()?.companyName || '').trim()],
         ['Bank Name', bank?.bankName || ''],
@@ -9574,61 +9757,38 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         ['Branch Name', bank?.branchName || ''],
         ['IFSC Code', bank?.ifscCode || '']
       ],
-      // Portrait like the earlier invoice report, so the terms and the bank /
-      // signatory box fit on the same page as the items (landscape A4 is too
-      // short and pushed the box onto a second page).
+    
       orientation: 'portrait',
-      // The whole invoice (grid, totals, terms, bank box) prints on one page;
-      // text and spacing shrink as needed for longer invoices.
+      
       fitOnePage: true,
-      // Previous: pdfMaxScale: 0.85 — every invoice at the INV-CP-00004 size;
-      // user found that too small and prefers the full-size INV-CP-00007 look.
-      // Now: full size, stepping down 2% at a time only as far as needed to
-      // keep the invoice on one page.
+     
       pdfMaxScale: 1,
-      // Items grid always at the INV-CP-00007 (full) size, however many lines.
       pdfFixedGridScale: true,
       boldFieldLabels: ['Customer', 'GSTIN No'],
-      // Square box around Bill To Address and Ship To Address (only these two).
-      // Previous: boxedFieldLabels: ['Bill To Address', 'Ship To Address'],
-      // Boxes removed (user request 2026-11-20); instead a full-width rule
-      // above the grid, like the one under "Branch : …".
+      
       pdfRuleAboveGrid: true,
-      // Wider TOTAL column (last) so amounts like 29,145.86 never crowd/wrap.
-      // Previous: { [exportColumns.length - 1]: 24 } — Qty (index 3) also widened
-      // so 3-digit quantities (100, 200) don't touch the cell border.
-      // Previous: { 3: 12, [exportColumns.length - 1]: 24 } — TOTAL narrowed by
-      // ~2 digits and the room given to Rate (index 4) (2026-11-20).
-      // Previous: { 3: 12, 4: 14, [exportColumns.length - 1]: 20 } — HSN/SAC
-      // Code (index 2) narrowed to 17mm (heading wraps to "HSN/SAC" / "Code",
-      // 8-digit codes still fit) and the freed width given to Product
-      // Description (index 1), so names wrap like "BOX FILE SUN STEEL / CLIP
-      // BIG" on every row (user request 2026-11-20). Product is fixed only on
-      // the IGST grid; the CGST+SGST grid has 2 more columns and sizes it auto.
+      
       pdfColumnWidths: rows.length
         ? { ...(lineIsInterstate ? { 1: 38 } as Record<number, number> : {}), 2: 17, 3: 12, 4: 14, [exportColumns.length - 1]: 20 }
         : undefined,
-      // Left-hand values (Invoice No, Customer, Customer Phone, State, Bill To
-      // Address) moved closer to their labels, still in one straight line;
-      // the right-hand labels/values stay where they were (user request 2026-11-20).
+     
       pdfCompactLeftLabels: true,
-      // Grid headings in the Purchase Invoice blue (#0b4093, white text) and
-      // Qty (index 3) centred in its cell (user request 2026-11-19).
+      
       pdfBlueHead: rows.length ? true : undefined,
       pdfCenterColumns: rows.length ? [3] : undefined,
-      // 10mm side margins + a border round each page, like the old Crystal
-      // sale invoice report (user request 2026-11-20).
+      
       pdfPageFrame: true,
-      // Border-to-border rule above the Bill To / Ship To Address row (2026-11-20).
+      
       pdfRuleAboveField: 'Bill To Address',
-      // Vertical line between Bill To and Ship To Address, and "Rate %" grid
-      // headings on one straight line (user request 2026-11-21).
+      
       pdfFieldRowDivider: true,
       pdfOneLinePercentHead: rows.length ? true : undefined,
-      // Line amounts (Rate, Amount, Taxable Value, CGST/SGST, TOTAL) on one
-      // line, never wrapping down (user request 2026-12-11).
+      
       pdfOneLineAmounts: rows.length ? true : undefined,
-      boldCellSegments: rows.length ? this.documentSerialSegments(record) : undefined,
+            // serial line per PRINTED row (rows are sorted by name and split lines add portion rows)
+      boldCellSegments: rows.length && serialByRow.some(Boolean) ? { column: 1, byRow: serialByRow } : undefined,
+      // 348: tax summary by HSN/SAC and rate when the invoice has a GST-split line
+      trailingTables: hsnSummary ? [hsnSummary] : undefined,
       fileName: `Sales_Invoice_${docNo || 'Selected_Record'}`
     };
   }
@@ -10014,6 +10174,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       signatureBlock: payload.signatureBlock,
       signatures: payload.signatures,
       boldCellSegments: payload.boldCellSegments,
+      trailingTables: payload.trailingTables,   // 348
       fileName: payload.fileName || payload.title
     };
   }
@@ -11786,12 +11947,19 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return this.fieldDefaultValues.get(cacheKey);
   }
 
-  sourceFieldValue(field: InventoryField): string {
+    sourceFieldValue(field: InventoryField): string {
     const fields = this.boundReferenceFields();
     const exactValue = fields[field.key] || fields[field.label];
     if (exactValue) return exactValue;
 
     const normalizedKey = `${field.key} ${field.label}`.toLowerCase();
+
+    // NEW: free-text fields (Customer Notes, Vendor Remarks ...) are never filled from the
+    // picked reference. "customer notes" contains "customer", so it used to show the party name.
+    if (field.type === 'textarea' || /notes?\b|remark|narration|comment/.test(normalizedKey)) {
+      return '';
+    }
+
     if (normalizedKey.includes('customer') || normalizedKey.includes('vendor') || normalizedKey.includes('party')) {
       return fields['customer'] || fields['vendor'] || fields['party'] || '';
     }
@@ -12214,7 +12382,13 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return key.includes('amount') || key.includes('total') || key.includes('value');
   }
 
-  lineGridGstPercentText(row: string[], column: string): string {
+    lineGridGstPercentText(row: string[], column: string): string {
+    // 348: a split line shows its real rates, e.g. "5% + 18%"
+    const split = this.soRowGstSplit(this.normalizeLineRow(row));
+    if (split.length) {
+      const rates = Array.from(new Set(split.map(s => Number(s.gst_rate) || 0)));
+      return rates.map(r => `${r}%`).join(' + ');
+    }
     return `${this.transactionLineGstPercent(this.normalizeLineRow(row), column)}%`;
   }
 
@@ -13843,6 +14017,21 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const discountPct = discountIndex >= 0 ? this.parseCurrency(row[discountIndex]) : 0;
     const gstPct = taxIndex >= 0 ? this.transactionLineGstPercent(row, this.config?.lineColumns?.[taxIndex]) : this.transactionLineGstPercent(row);
     const breakup = this.transactionLineTaxBreakup(qty, rate, discountPct, gstPct, rowIndex);
+        // 348: Service Bundle line with a GST split (same maths as the database)
+    const gstSplit = this.soRowGstSplit(row);
+    if (gstSplit.length) {
+      const s = this.gstSplitBreakup(qty, rate, discountPct, breakup.gstIncluded, gstSplit);
+      if (s) {
+        return {
+          qty, rate, discountPct,
+          gstPct: s.taxable ? Math.round(s.tax / s.taxable * 10000) / 100 : 0,
+          gstIncluded: breakup.gstIncluded,
+          discountAmount: breakup.discountAmount,
+          taxAmount: s.tax,
+          total: s.total
+        };
+      }
+    }
     return {
       qty,
       rate,
@@ -13869,9 +14058,16 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (!preview) return null;
 
     const fmt = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+
+       // 348: a GST-split line names its real rates
+    const split = this.soRowGstSplit(row);
+    const gstText = split.length
+      ? Array.from(new Set(split.map(s => Number(s.gst_rate) || 0))).map(r => `${r}%`).join(' + ')
+      : `${fmt(preview.gstPct)}%`;
     const formula = preview.gstIncluded
-      ? `Qty ${fmt(preview.qty)} x Rs. ${fmt(preview.rate)} - Disc ${fmt(preview.discountPct)}% (GST ${fmt(preview.gstPct)}% included) = Rs. ${fmt(preview.total)}`
-      : `Qty ${fmt(preview.qty)} x Rs. ${fmt(preview.rate)} - Disc ${fmt(preview.discountPct)}% + GST ${fmt(preview.gstPct)}% = Rs. ${fmt(preview.total)}`;
+      ? `Qty ${fmt(preview.qty)} x Rs. ${fmt(preview.rate)} - Disc ${fmt(preview.discountPct)}% (GST ${gstText} included) = Rs. ${fmt(preview.total)}`
+      : `Qty ${fmt(preview.qty)} x Rs. ${fmt(preview.rate)} - Disc ${fmt(preview.discountPct)}% + GST ${gstText} = Rs. ${fmt(preview.total)}`;
+
     const fingerprint = `${key}|${preview.qty}|${preview.rate}|${preview.discountPct}|${preview.gstPct}|${preview.gstIncluded}|${preview.total}`;
 
     // Sales Order's Rate is only the price expected/quoted to the customer,
@@ -15166,7 +15362,14 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const rate = this.parseCurrency(row[rateIndex]);
     const discountPercent = discountIndex >= 0 ? this.parseCurrency(row[discountIndex]) : 0;
     const taxPercent = taxIndex >= 0 ? this.transactionLineGstPercent(row, this.config?.lineColumns?.[taxIndex]) : this.transactionLineGstPercent(row);
-    const total = this.transactionLineTaxBreakup(qty, rate, discountPercent, taxPercent, rowIndex).total;
+    const lineBreakup = this.transactionLineTaxBreakup(qty, rate, discountPercent, taxPercent, rowIndex);
+    let total = lineBreakup.total;
+    // 348: Service Bundle line with a GST split
+    const gstSplit = this.soRowGstSplit(row);
+    if (gstSplit.length) {
+      const s = this.gstSplitBreakup(qty, rate, discountPercent, lineBreakup.gstIncluded, gstSplit);
+      if (s) total = s.total;
+    }
     // Line Amount keeps paise (it is saved per line); only the invoice Grand
     // Total is rounded to whole rupees, through Round Off (migration 275).
     // Previous: row[amountIndex] = Math.round(total).toLocaleString('en-IN');
@@ -17261,9 +17464,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       patch['referenceNo'] = doc.doc_number;
       patch['customerId'] = doc.vendor_id ?? null;
       patch['customer'] = customer?.customer_name || doc.party_name || this.formValues()['customer'] || '';
-      // Channel Partner is a required, directly-editable field on Sales
-      // Invoice too, but still defaults from the picked SO/DC's own value
-      // (user can still change it) — same "in loop" carry-through as customer.
+      
       patch['channelPartnerId'] = doc.channel_partner_id ?? this.optionalNumber(this.formValues()['channelPartnerId']);
       patch['channelPartner'] = doc.channel_partner_name || this.formValues()['channelPartner'] || '';
       patch['warehouseId'] = doc.warehouse_id ?? this.formValues()['warehouseId'] ?? null;
@@ -17278,18 +17479,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       patch['invoiceReference'] = doc.doc_number;
       patch['customerId'] = doc.vendor_id ?? null;
       patch['customer'] = doc.party_name || this.formValues()['customer'] || '';
-      // Sales Return has no directly-editable Channel Partner field either —
-      // same "in loop" auto-carry from the referenced Sales Invoice as DC.
+      
       patch['channelPartnerId'] = doc.channel_partner_id ?? null;
       patch['channelPartner'] = doc.channel_partner_name || this.formValues()['channelPartner'] || '';
-      // The goods can only come back into the location the invoice sold them
-      // from, so the location is taken from the SI verbatim — it is never
-      // merged with, or fallen back to, whatever the session default had
-      // already dropped into the field. A branch-raised SI (warehouse_id null)
-      // used to leave both halves empty and keep the pre-filled session
-      // warehouse, which is how SR-26-00003 and SRET-26-46105 came to return
-      // stock into Warehouse 29 for invoices raised at Branch 126.
-      // sp_get_sales_docs_for_ref now carries the branch (migration 228).
+     
       patch['returnToWarehouseId'] = doc.warehouse_id ?? null;
       patch['branchId'] = doc.branch_id ?? null;
       patch['branch'] = doc.branch_name || '';
@@ -17390,6 +17583,20 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
                 : {})
             } as any;
           });
+                    // 348: Service Bundle lines picked from a Sales Order carry that SO line's GST split
+          // (SO items always have gst_split, [] when none; DC items have none and are skipped)
+          if (key === 'salesInvoice') {
+            const splits: Record<number, ProductGstSplitRow[]> = {};
+            refItems.forEach((item: any) => {
+              const rows = item?.gst_split ?? item?.gstSplit;
+              const pid = Number(item?.product_id ?? item?.productId);
+              if (pid && Array.isArray(rows)) splits[pid] = rows.map((r: any) => this.toGstSplitRow(r));
+            });
+            if (Object.keys(splits).length) {
+              this.soDraftGstSplits.update(m => ({ ...m, ...splits }));
+              setTimeout(() => Object.keys(splits).forEach(pid => this.recalcSoBundleRows(Number(pid))));
+            }
+          }
           if (appendMode) {
             this.lineRefItemIdMap.update(map => ({ ...map, ...nextMap }));
           } else {
@@ -17651,6 +17858,53 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.closePurchaseReferencePicker();
   }
 
+    /** 348: a Sales Order billed through its DCs also has Service Bundle line(s): add them from
+   *  the SO (so_item_id, its GST split). Safe to call again: a line already on the invoice is skipped. */
+  private appendSoBundleLinesToSalesInvoice(soDoc: any): void {
+    const lines: any[] = (soDoc?.items || []).filter((i: any) => (i?.is_bundle ?? i?.isBundle)
+      && Number(i?.invoiced_qty ?? i?.invoicedQty ?? 0) < Number(i?.qty ?? 0));
+    if (!lines.length) return;
+
+    const onInvoice = new Set(Object.values(this.lineRefItemIdMap() || {})
+      .map((m: any) => Number(m?.soItemId)).filter(Boolean));
+    const add = lines.filter(l => !onInvoice.has(Number(l.id)));
+    if (!add.length) return;
+
+    const key = 'salesInvoice';
+    const rows = add.map(item => this.referenceItemToLineRow(item, key, soDoc));
+    // no DC lines yet (only the empty starting row): the bundle lines replace it
+    const onlyBlank = this.activeSalesLineRows().length === 0;
+    const startIndex = onlyBlank ? 0 : this.entryLineRows().length;
+    this.entryLineRowsKey.set(key);
+    this.entryLineRows.update(existing => onlyBlank ? rows : [...existing, ...rows]);
+    this.lineRefItemIdMap.update(map => {
+      const next = onlyBlank ? {} : { ...map };
+      add.forEach((item: any, i: number) => { next[startIndex + i] = { soItemId: Number(item.id) } as any; });
+      return next;
+    });
+
+        // keep each SO line's Incl / Excl GST mode
+    this.lineGstIncludedMap.update(map => {
+      const next = onlyBlank ? {} : { ...map };
+      add.forEach((item: any, i: number) => {
+        next[startIndex + i] = !!(item?.gst_inclusive ?? item?.gstInclusive);
+      });
+      return next;
+    });
+
+    // the SO line's GST split (same as when the SO is picked on its own)
+    const splits: Record<number, ProductGstSplitRow[]> = {};
+    add.forEach((item: any) => {
+      const rowsSplit = item?.gst_split ?? item?.gstSplit;
+      const pid = Number(item?.product_id ?? item?.productId);
+      if (pid && Array.isArray(rowsSplit)) splits[pid] = rowsSplit.map((r: any) => this.toGstSplitRow(r));
+    });
+    if (Object.keys(splits).length) {
+      this.soDraftGstSplits.update(m => ({ ...m, ...splits }));
+    }
+    setTimeout(() => add.forEach((item: any) => this.recalcSoBundleRows(Number(item?.product_id ?? item?.productId))));
+  }
+
     /**
    * 338: the Sales Order's service lines not invoiced yet (remaining_qty =
    * qty - delivered - invoiced directly), linked by soItemId so the next
@@ -17705,7 +17959,15 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     }
     for (const so of docs.filter(d => this.referenceDocType(d) === 'SO')) {
       const key = `so:${so.id}`;
-      if (groups.has(key)) { groups.get(key).soDoc = so; continue; }      // has DCs: billed through them
+      if (groups.has(key)) {                                             // has DCs: goods billed through them
+        const g = groups.get(key);
+        g.soDoc = so;
+        g.soNumber = g.soNumber || so.doc_number;    // DCs may not carry the SO number: take it from the SO
+        // 348: the same SO's Service Bundle line(s) still to invoice come from the SO itself
+        g.bundleLines = (so.items || []).filter((i: any) => (i?.is_bundle ?? i?.isBundle)
+          && Number(i?.invoiced_qty ?? i?.invoicedQty ?? 0) < Number(i?.qty ?? 0));
+        continue;
+      }
       const items: any[] = so.items || [];
       if (!items.length) continue;   // 340: nothing left to bill
       const bundleLines = items.filter(i => i?.is_bundle ?? i?.isBundle);
@@ -17722,7 +17984,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     }
     return [...groups.values()].map(g => ({
       ...g,
-      label: g.kind === 'dcs' ? `${g.soNumber} · ${g.dcs.length} DC${g.dcs.length > 1 ? 's' : ''} to invoice`
+      label: g.kind === 'dcs' ? `${g.soNumber} · ${g.dcs.length} DC${g.dcs.length > 1 ? 's' : ''} to invoice${(g.bundleLines || []).length ? ' + service bundle' : ''}`
            : g.kind === 'bundle' ? `${g.soNumber} · service bundle`
            : g.kind === 'so' ? `${g.soNumber} · bill directly (no DC)`
            : `${g.dcs[0].doc_number} · without Sales Order`
@@ -17784,6 +18046,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     picked.forEach((d: any, i: number) => this.appendDeliveryChallanToSalesInvoice(d, i === 0 ? 'replace' : 'append'));
     // 338: a service line (installation ...) never goes on a DC; bill it from the SO itself
     this.appendSoServiceLinesToSalesInvoice(g.soDoc);
+    this.appendSoBundleLinesToSalesInvoice(g.soDoc);
     this.formValues.update(v => ({
       ...v, soId: g.soId, soNumber: g.soNumber, soReference: g.label,
       referenceNo: this.joinSiRefs(picked.map((d: any) => d.doc_number))
@@ -19271,6 +19534,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.siRefGroupKey.set(null);
     this.siCheckedDcIds.set(new Set());
     this.soDraftKits.set({});
+    this.soDraftGstSplits.set({}); this.soDraftGstSplitOpen.set(null);   // 348
     this.soDraftKitOpen.set(null);
     this.fieldDefaultValues.clear();
     this.saveError.set('');
@@ -19388,6 +19652,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.productUomMappingRequired.set(false);
     this.bundleCompositionRequired.set(false);
     this.bundleCompositionItems.set([]);
+    this.gstSplitRows.set([]);
+    this.gstSplitOn.set(false);   // 348
     this.productCodeIsAuto.set(false);
     this.skuIsAuto.set(false);
     this.entryLineRowsKey.set('productServiceMaster');
@@ -22749,6 +23015,18 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (column.key === 'note_gst_amount') return this.formatCurrency(this.grnExpandedValue(item, 'gst_amount', 'gstAmount'));
     if (column.key === 'note_total_amount') return this.formatCurrency(this.grnExpandedValue(item, 'total_amount', 'totalAmount'));
     if (column.key === 'product') return this.grnExpandedValue(item, 'product_name', 'productName');
+        // 348: a Service Bundle line with a GST split shows its real rates and every HSN / SAC
+    if (column.key === 'hsn' || column.key === 'gst_rate') {
+      const split = (item?.gst_split ?? item?.gstSplit ?? []) as any[];
+      if (split.length) {
+        if (column.key === 'hsn') {
+          return Array.from(new Set(split.map(s => String(s.hsn_sac_code ?? s.hsnSacCode ?? '')).filter(Boolean))).join(' / ');
+        }
+        const rates = Array.from(new Set(split.map(s => Number(s.gst_rate ?? s.gstRate) || 0))).map(r => `${r}%`).join(' + ');
+        const tax = Number(item?.tax_amount ?? item?.taxAmount ?? 0);
+        return `${rates} (Rs. ${tax.toLocaleString('en-IN', { maximumFractionDigits: 2 })})`;
+      }
+    }
     if (column.key === 'hsn') return this.purchaseInvoiceItemHsn(item);
     if (column.key === 'variant') return this.grnExpandedValue(item, 'variant_name', 'variantName');
     if (column.key === 'uom') return this.grnExpandedValue(item, 'uom_name', 'uomName');
@@ -23427,6 +23705,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       case 'salesReturn':
       case 'creditNote':
         this.applySalesRecordToForm(record);
+        if (this.config?.key === 'salesOrder' || this.config?.key === 'salesInvoice') this.loadSoGstSplitsFrom(record);   // 348
         break;
       case 'businessSegments':
         this.formValues.set({
@@ -23586,19 +23865,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       case 'consumptionTypeMaster':
         this.formValues.set({ consumptionType: record.type_name || '', typeName: record.type_name || '', typeCode: record.type_code || '', department: record.department || '', approvalRequired: record.approval_required ? 'Yes' : 'No', approvalWorkflow: record.approval_workflow_name || '', remarks: record.remarks || '', status: cap(record.status || 'active') });
         break;
-      // case 'bomMaster':
-      //   this.formValues.set({
-      //     bomCode: record.bom_code || '',
-      //     finishedProduct: record.finished_product_name || '',
-      //     version: record.bom_version || '',
-      //     // Stored as rows; the form's Raw Materials control is a multiselect.
-      //     rawMaterials: (record.items || []).map((item: any) => item.product_name).filter(Boolean),
-      //     quantity: record.quantity ?? 1,
-      //     wastagePercent: record.wastage_percent ?? 0,
-      //     productionCost: record.production_cost ?? 0,
-      //     status: cap(record.status || 'active')
-      //   });
-      //   break;
+      
       case 'bomMaster':
         this.formValues.set({
           bomCode: record.bom_code || '',
@@ -23724,6 +23991,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         this.productUomMappingRequired.set((record.uom_conversions || []).length > 0);
         const savedBundleItems: ProductBundleItem[] = Array.isArray(record.bundle_composition) ? record.bundle_composition : [];
         this.bundleCompositionItems.set(savedBundleItems);
+        this.loadGstSplitFrom(record);   // 348  (use the same variable name the line above uses for the product)
         this.bundleCompositionRequired.set(record.product_nature_name === 'Service Bundle' || savedBundleItems.length > 0);
         const recordAllowsPurchase = record.allows_purchase ?? record.allowsPurchase;
         const recordAllowsSale = record.allows_sale ?? record.allowsSale;
@@ -25165,8 +25433,10 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
                 condition_tracked: !!b.condition_tracked,
                 depreciation_linked: !!b.depreciation_linked,
               }))
-            : []
+            : [],
+        gst_split: this.gstSplitPayload(), 
         };
+        
       }
       default:
         return v;
@@ -25796,7 +26066,22 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
           : ([String(v['shipAddress'] || '').trim(), String(v['shipState'] || '').trim()].filter(Boolean).join(', ') || null),
         status: status(v['status'], 'draft'),
         // keep each line's remark (the grid has no Remarks column; it comes from the saved line)
-        items: items.map((it: any, i: number) => ({ ...it, remarks: it.remarks || this.lineRefItemIdMap()[i]?.remarks || null })),
+                items: items.map((it: any, i: number) => {
+          const out: any = { ...it, remarks: it.remarks || this.lineRefItemIdMap()[i]?.remarks || null };
+          // 348: a Service Bundle line sends the split shown on the screen; when the screen has
+          // none, nothing is sent and the database takes the Sales Order line's split
+          const product: any = this.loadedProductObjects().find((p: any) => Number(p.id) === Number(it.product_id));
+          const draft = this.soDraftGstSplits()[Number(it.product_id)];
+          if (draft !== undefined && this.isServiceBundleProduct(product)) {
+            out.gst_split = draft.map(s => ({
+              portion_name: String(s.portion_name ?? '').trim(),
+              share_pct: s.share_pct,
+              gst_rate: s.gst_rate,
+              hsn_sac_code: String(s.hsn_sac_code ?? '').trim()
+            }));
+          }
+          return out;
+        }),
         charges: this.siChargesPayload()
       };
     }
@@ -25839,10 +26124,21 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
         reference_no: null,
         remarks: v['remarks'] || null,
         status: status(v['status'], 'draft'),
-        // Service Bundle lines carry the kit adjusted on the form (null = template / keep the saved kit)
+                // Service Bundle lines carry the kit adjusted on the form (null = template / keep the saved kit)
+        // 348: and their GST split ([] = none); other lines send nothing
         items: (items || []).map((it: any) => {
           const kit = this.soDraftKitForProduct(it.product_id);
-          return kit ? { ...it, kit } : it;
+          const out: any = kit ? { ...it, kit } : { ...it };
+          const product: any = this.loadedProductObjects().find((p: any) => Number(p.id) === Number(it.product_id));
+          if (this.isServiceBundleProduct(product)) {
+            out.gst_split = this.soLineGstSplit(it.product_id).map(s => ({
+              portion_name: String(s.portion_name ?? '').trim(),
+              share_pct: s.share_pct,
+              gst_rate: s.gst_rate,
+              hsn_sac_code: String(s.hsn_sac_code ?? '').trim()
+            }));
+          }
+          return out;
         })
       };
     }
@@ -27766,6 +28062,21 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       
       const bundleRows = payload['bundle_composition'] || [];
       if (!Array.isArray(bundleRows) || !bundleRows.length) return 'Add at least one item to Bundle Composition for a Service Bundle.';
+            // 348: same rules as the database
+      const split = payload['gst_split'] || [];
+      if (Array.isArray(split) && split.length) {
+        if (split.length < 2) return 'A GST split needs at least 2 portions (e.g. Goods and Service).';
+        for (const r of split) {
+          const name = String(r.portion_name ?? '').trim();
+          if (!name) return 'GST split: enter the name of every portion.';
+          const share = Number(r.share_pct);
+          if (!(share > 0 && share < 100)) return `GST split "${name}": share % must be more than 0 and less than 100.`;
+          if (r.gst_rate === null || r.gst_rate === undefined || r.gst_rate === '') return `GST split "${name}": select the GST %.`;
+          if (!/^[0-9]{4,8}$/.test(String(r.hsn_sac_code ?? ''))) return `GST split "${name}": enter its HSN / SAC code (4 to 8 digits).`;
+        }
+        const total = Math.round(split.reduce((s: number, r: any) => s + Number(r.share_pct || 0), 0) * 10000) / 10000;
+        if (total !== 100) return `GST split shares must total 100% (now ${total}%).`;
+      }
       const badBundleRow = bundleRows.find((row: any) => !row.item_id || !(Number(row.quantity) >= 1));
       if (badBundleRow) return 'Each kit item needs a product and a quantity of at least 1.';
     }
@@ -28527,6 +28838,12 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   readonly soDraftKitOpen = signal<number | null>(null);
   readonly soDraftKitError = signal('');
 
+    // 348: GST split of Service Bundle lines on this Sales Order, per bundle product id
+  // (like soDraftKits). Missing = product's default; [] = no split; rows = this order's split.
+  readonly soDraftGstSplits = signal<Record<number, ProductGstSplitRow[]>>({});
+  readonly soDraftGstSplitOpen = signal<number | null>(null);
+  readonly soDraftGstSplitError = signal('');
+
   private isServiceBundleProduct(p: any): boolean {
     if (!p) return false;
     const nature: any = (this.productNatureObjects || []).find((n: any) => Number(n.id) === Number(p.product_nature_id));
@@ -28627,6 +28944,185 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const rows = this.soDraftKits()[Number(productId)];
     if (!rows) return null;
     return rows.filter(k => k.product_id).map(k => ({ product_id: Number(k.product_id), qty: Number(k.qty || 0) }));
+  }
+
+    // ── 348: GST split on Service Bundle lines ─────────────────────────────
+  private toGstSplitRow(r: any): ProductGstSplitRow {
+    const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v));
+    return {
+      portion_name: String(r?.portion_name ?? r?.portionName ?? ''),
+      share_pct: num(r?.share_pct ?? r?.sharePct),
+      gst_rate: num(r?.gst_rate ?? r?.gstRate),
+      hsn_sac_code: String(r?.hsn_sac_code ?? r?.hsnSacCode ?? '')
+    };
+  }
+
+  /** The product's default split from Product Master ([] = none). */
+  private productDefaultGstSplit(productId: number): ProductGstSplitRow[] {
+    const p: any = this.loadedProductObjects().find((x: any) => Number(x.id) === Number(productId));
+    const rows = (p?.gst_split ?? p?.gstSplit ?? []) as any[];
+    return rows.map(r => this.toGstSplitRow(r));
+  }
+
+  /** The split a bundle product uses on this order ([] = none). */
+  soLineGstSplit(productId: any): ProductGstSplitRow[] {
+    const id = Number(productId);
+    if (!id) return [];
+    const draft = this.soDraftGstSplits()[id];
+    return draft !== undefined ? draft : this.productDefaultGstSplit(id);
+  }
+
+  /** Split of a grid row: only Service Bundle rows of a Sales Order. */
+  soRowGstSplit(row: string[]): ProductGstSplitRow[] {
+    const bundle = this.gstSplitBundleProduct(row);
+    return bundle ? this.soLineGstSplit(bundle.id) : [];
+  }
+
+    /** 348: the Service Bundle product of a Sales Order / Sales Invoice grid row, or null. */
+  gstSplitBundleProduct(row: string[]): any {
+    const key = this.config?.key;
+    if (key !== 'salesOrder' && key !== 'salesInvoice') return null;
+    const p: any = this.findProductBySelection(this.lineValue(row, ['product', 'item', 'sku']));
+    return this.isServiceBundleProduct(p) ? p : null;
+  }
+
+  /** Same maths as the database (fn_gst_split_calc): the shares divide the TAXABLE value.
+   *  Incl. GST: taxable = amount / SUM(share x (1 + rate)). Last portion takes the remainder. */
+  gstSplitBreakup(qty: number, rate: number, discountPct: number, included: boolean, split: ProductGstSplitRow[]):
+    { taxable: number; tax: number; total: number; portions: Array<ProductGstSplitRow & { taxable_amount: number; tax_amount: number }> } | null {
+    const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    if (split.length < 2) return null;
+    const factor = split.reduce((f, s) => f + (Number(s.share_pct) || 0) / 100 * (1 + (Number(s.gst_rate) || 0) / 100), 0);
+    if (!(factor > 0)) return null;
+    const amount = r2((qty || 0) * (rate || 0) * (1 - (discountPct || 0) / 100));
+    const taxable = included ? r2(amount / factor) : amount;
+    let used = 0;
+    const portions = split.map((s, i) => {
+      const part = i === split.length - 1 ? r2(taxable - used) : r2(taxable * (Number(s.share_pct) || 0) / 100);
+      used = r2(used + part);
+      return { ...s, taxable_amount: part, tax_amount: r2(part * (Number(s.gst_rate) || 0) / 100) };
+    });
+    const tax = r2(portions.reduce((t, p) => t + p.tax_amount, 0));
+    return { taxable, tax, total: r2(taxable + tax), portions };
+  }
+
+  /** Recalculate Amount on every grid row of this bundle product (after its split changed). */
+  private recalcSoBundleRows(productId: number): void {
+    this.entryLineRows.update(rows => rows.map((row, index) => {
+      const bundle = this.gstSplitBundleProduct(this.normalizeLineRow(row));
+      if (!bundle || Number(bundle.id) !== Number(productId)) return row;
+      const nextRow = this.normalizeLineRow(row);
+      this.recalculateLineRow(nextRow, index);
+      return nextRow;
+    }));
+  }
+
+  // ---- the "GST split for …" panel ----
+  openSoGstSplit(row: string[]): void {
+    const bundle = this.gstSplitBundleProduct(row);
+    if (!bundle) return;
+    const id = Number(bundle.id);
+    if (this.soDraftGstSplits()[id] === undefined) {
+      this.soDraftGstSplits.update(m => ({ ...m, [id]: this.productDefaultGstSplit(id) }));
+    }
+    this.soDraftGstSplitError.set('');
+    this.soDraftGstSplitOpen.set(id);
+  }
+
+  soGstSplitBundleName(): string {
+    const id = this.soDraftGstSplitOpen();
+    return (this.loadedProductObjects().find((p: any) => Number(p.id) === id) as any)?.product_name || '';
+  }
+
+  soGstSplitRows(): ProductGstSplitRow[] {
+    const id = this.soDraftGstSplitOpen();
+    return id === null ? [] : (this.soDraftGstSplits()[id] || []);
+  }
+
+  private updateSoGstSplitRows(fn: (rows: ProductGstSplitRow[]) => ProductGstSplitRow[]): void {
+    const id = this.soDraftGstSplitOpen();
+    if (id === null) return;
+    this.soDraftGstSplits.update(m => ({ ...m, [id]: fn([...(m[id] || [])]) }));
+    this.recalcSoBundleRows(id);
+  }
+
+  setSoGstSplitOn(on: boolean): void {
+    const id = this.soDraftGstSplitOpen();
+    if (id === null) return;
+    if (!on) { this.updateSoGstSplitRows(() => []); return; }
+    const def = this.productDefaultGstSplit(id);
+    const bundle: any = this.loadedProductObjects().find((p: any) => Number(p.id) === id);
+    this.updateSoGstSplitRows(() => def.length ? def : [
+      { portion_name: 'Goods',   share_pct: null, gst_rate: null, hsn_sac_code: String(bundle?.hsn_sac_code ?? '') },
+      { portion_name: 'Service', share_pct: null, gst_rate: null, hsn_sac_code: '' }
+    ]);
+  }
+
+  addSoGstSplitRow(): void {
+    this.updateSoGstSplitRows(rows => [...rows, { portion_name: '', share_pct: null, gst_rate: null, hsn_sac_code: '' }]);
+  }
+
+  removeSoGstSplitRow(index: number): void {
+    this.updateSoGstSplitRows(rows => rows.filter((_, i) => i !== index));
+  }
+
+  setSoGstSplitCell(index: number, patch: Partial<ProductGstSplitRow>): void {
+    this.updateSoGstSplitRows(rows => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+
+  resetSoGstSplitToProduct(): void {
+    const id = this.soDraftGstSplitOpen();
+    if (id === null) return;
+    this.updateSoGstSplitRows(() => this.productDefaultGstSplit(id));
+  }
+
+  soGstSplitTotalShare(): number {
+    return Math.round(this.soGstSplitRows().reduce((s, r) => s + (Number(r.share_pct) || 0), 0) * 10000) / 10000;
+  }
+
+  /** Live amounts for the panel, from the first grid row of this bundle product. */
+  soGstSplitPreview() {
+    const id = this.soDraftGstSplitOpen();
+    const split = this.soGstSplitRows();
+    if (id === null || split.length < 2) return null;
+    const rowIndex = this.directEntryLineRows().findIndex(r => Number(this.gstSplitBundleProduct(r)?.id) === id);
+    if (rowIndex < 0) return null;
+    const row = this.directEntryLineRows()[rowIndex];
+    const qty = this.parseCurrency(this.lineValue(row, ['qty'])) || 0;
+    const rate = this.parseCurrency(this.lineValue(row, ['rate'])) || 0;
+    const disc = this.parseCurrency(this.lineValue(row, ['disc', 'discount'])) || 0;
+    return this.gstSplitBreakup(qty, rate, disc, this.lineGstIncluded(rowIndex), split);
+  }
+
+  closeSoGstSplit(): void {
+    const rows = this.soGstSplitRows();
+    if (rows.length) {
+      if (rows.length < 2) { this.soDraftGstSplitError.set('A GST split needs at least 2 portions (e.g. Goods and Service), or switch it off.'); return; }
+      for (const r of rows) {
+        const name = String(r.portion_name ?? '').trim();
+        if (!name) { this.soDraftGstSplitError.set('Enter the name of every portion.'); return; }
+        const share = Number(r.share_pct);
+        if (!(share > 0 && share < 100)) { this.soDraftGstSplitError.set(`"${name}": share % must be more than 0 and less than 100.`); return; }
+        if (r.gst_rate === null || r.gst_rate === undefined) { this.soDraftGstSplitError.set(`"${name}": select the GST %.`); return; }
+        if (!/^[0-9]{4,8}$/.test(String(r.hsn_sac_code ?? ''))) { this.soDraftGstSplitError.set(`"${name}": enter its HSN / SAC code (4 to 8 digits).`); return; }
+      }
+      const total = this.soGstSplitTotalShare();
+      if (total !== 100) { this.soDraftGstSplitError.set(`Shares must total 100% (now ${total}%).`); return; }
+    }
+    this.soDraftGstSplitError.set('');
+    this.soDraftGstSplitOpen.set(null);
+  }
+
+  /** Edit: put the saved SO's splits back (by product), so saving again keeps them. */
+  private loadSoGstSplitsFrom(record: any): void {
+    const map: Record<number, ProductGstSplitRow[]> = {};
+    for (const it of (record?.items ?? []) as any[]) {
+      const pid = Number(it?.product_id ?? it?.productId);
+      const rows = it?.gst_split ?? it?.gstSplit;
+      if (pid && Array.isArray(rows)) map[pid] = rows.map((r: any) => this.toGstSplitRow(r));
+    }
+    this.soDraftGstSplits.set(map);
+    this.soDraftGstSplitOpen.set(null);
   }
 
 
