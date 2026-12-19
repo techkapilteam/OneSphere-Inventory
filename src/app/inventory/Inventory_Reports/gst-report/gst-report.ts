@@ -96,7 +96,8 @@ export class InventoryGstReportComponent extends InventoryReportPageComponent im
       invoiceNo: type === 'CR' ? 'Document Number' : 'Invoice Number',
       invoiceDate: type === 'CR' ? 'Document date' : 'Invoice date',
       invoiceValue: type === 'CR' ? 'Document Value' : 'Invoice Value',
-      refNo: type === 'PI' ? 'Vendor Inv No' : 'Ref No'
+      // Previous: refNo: type === 'PI' ? 'Vendor Inv No' : 'Ref No'
+      refNo: type === 'PI' ? 'Vendor Invoice Number' : 'Ref No'
     };
     this.report.update(def => ({
       ...def,
@@ -106,9 +107,12 @@ export class InventoryGstReportComponent extends InventoryReportPageComponent im
     }));
     // Type, Cancel Date and Return Date only for Cancel/Return.
     const crOnly = ['sectionLabel', 'cancelDate', 'returnDate'];
+    // Vendor Invoice Number (refNo = vendor_invoice_no) only for Purchase Invoice,
+    // beside Invoice Number - column order comes from the registry (user 2026-12-18).
     this.visibleColumnKeys.update(keys => {
-      const others = keys.filter(key => !crOnly.includes(key));
-      return type === 'CR' ? [...crOnly, ...others] : others;
+      const others = keys.filter(key => !crOnly.includes(key) && key !== 'refNo');
+      if (type === 'CR') return [...crOnly, ...others];
+      return type === 'PI' ? [...others, 'refNo'] : others;
     });
   }
 
