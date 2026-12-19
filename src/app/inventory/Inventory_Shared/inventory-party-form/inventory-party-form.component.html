@@ -45,7 +45,12 @@
         <div class="erp-form-group"><label class="erp-label">{{ partyLabel }} Code</label><input class="erp-input" type="text" placeholder="Auto / manual code" [ngModel]="host.formFieldValue({key:'code', label:'Code', type:'text'})" (ngModelChange)="host.collectFormField('code', $event)" /></div>
       }
 
-      <div class="erp-form-group"><label class="erp-label">PAN</label><input class="erp-input" type="text" [ngModel]="host.formValues()[pfx('pan')] || ''" (ngModelChange)="host.collectFormField(pfx('pan'), $event)" placeholder="Auto bind from Global Contact, editable" /></div>
+      <!-- Previous: <div class="erp-form-group"><label class="erp-label">PAN</label><input class="erp-input" type="text" [ngModel]="host.formValues()[pfx('pan')] || ''" (ngModelChange)="host.collectFormField(pfx('pan'), $event)" placeholder="Auto bind from Global Contact, editable" /></div> -->
+      <div class="erp-form-group"><label class="erp-label">PAN @if (taxIdsRequired) {<span class="text-danger">*</span>}</label><input class="erp-input" type="text" maxlength="10" [ngModel]="host.formValues()[pfx('pan')] || ''" (ngModelChange)="host.collectFormField(pfx('pan'), $event)" [placeholder]="host.panPlaceholder(!!host.selectedPartyContact())" />
+        @if (host.panValidationMessage(host.formValues()[pfx('pan')]); as panError) {
+        <div class="erp-field-error"><i class="pi pi-exclamation-circle"></i> {{ panError }}</div>
+        }
+      </div>
       @if (partyKind === 'channelPartner') {
         <div class="erp-form-group"><label class="erp-label">GSTIN</label><input class="erp-input" type="text" maxlength="15" [ngModel]="host.formValues()[pfx('gstin')] || ''" (ngModelChange)="host.collectFormField(pfx('gstin'), $event)" placeholder="Auto bind from Global Contact, editable" /></div>
       }
@@ -55,6 +60,45 @@
         <label class="erp-label">{{ partyLabel }} Category</label>
         <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="categoryOptions" [searchable]="true" [clearable]="true" [ngModel]="host.formValues()[categoryKey()] || ''" (ngModelChange)="host.collectFormField(categoryKey(), $event)" [placeholder]="'Select ' + partyLabel + ' Category'"></ng-select>
       </div>
+      <!-- 324: Customer Master - Internal flag; Region (mandatory) shows when ticked. Used by Dues List "Region Wise". -->
+      @if (showInternalRegion) {
+        <div class="erp-form-group">
+          <label class="erp-label">Internal</label>
+          <label class="d-flex align-items-center gap-2" style="min-height: 34px; cursor: pointer;">
+            <input type="checkbox" [checked]="isInternal" (change)="setInternal($any($event.target).checked)" />
+            <span>Internal</span>
+          </label>
+        </div>
+        @if (isInternal) {
+          <!-- Previous (324/325): free-text Region and Branch boxes with datalist suggestions.
+               351: Cluster -> Region -> Branch dropdowns from the Internal Branch master; '+' adds a missing branch. -->
+          <div class="erp-form-group">
+            <!-- 351 (user 2026-12-19): Cluster / Region / Branch optional - no asterisk. -->
+            <label class="erp-label">Cluster</label>
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="clusterOptions()" [searchable]="true" [clearable]="true"
+                       [ngModel]="selectedCluster" (ngModelChange)="onClusterChange($event)" placeholder="Select Cluster"></ng-select>
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Region</label>
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="regionOptions()" [searchable]="true" [clearable]="true"
+                       [ngModel]="selectedRegion" (ngModelChange)="onRegionChange($event)"
+                       placeholder="Select Region"></ng-select>
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Branch</label>
+            <div class="inventory-field-with-add">
+              <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="branchOptions()" bindLabel="label" bindValue="id"
+                         [searchable]="true" [clearable]="true"
+                         [ngModel]="selectedBranchId" (ngModelChange)="onBranchChange($event)"
+                         placeholder="Select Branch"></ng-select>
+              <button type="button" class="erp-btn btn-white btn-icon" title="Add Branch (new Cluster / Region allowed)" (click)="openAddBranch()"><i class="pi pi-plus"></i></button>
+            </div>
+            @if (!selectedBranchId && host.formValues()['internalBranch']) {
+              <small class="text-muted">Saved earlier as "{{ host.formValues()['region'] }} / {{ host.formValues()['internalBranch'] }}" - please pick from the list.</small>
+            }
+          </div>
+        }
+      }
       <div class="erp-form-group span-2"><label class="erp-label">Address</label><textarea class="erp-input" rows="2" [ngModel]="host.formValues()[pfx('address')] || ''" (ngModelChange)="host.collectFormField(pfx('address'), $event)" placeholder="Auto bind from Global Contact or update address"></textarea></div>
 
       @if (!keyPrefix) {
@@ -99,14 +143,30 @@
               placeholder="Leave blank if same as Address"></textarea>
           </div>
         }
-      } @else {
+        } @else {
         <div class="erp-form-group">
-          <label class="erp-label">State</label>
+          <label class="erp-label">Pincode</label>
+          <input class="erp-input" type="text" maxlength="6"
+            [ngModel]="host.formValues()[pfx('pincode')] || ''"
+            (ngModelChange)="host.onPartyPincodeChange($event, keyPrefix)"
+            placeholder="6-digit pincode (fills State, District, City)" />
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">State @if (stateRequired) {<span class="text-danger">*</span>}</label>
           <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
             [items]="host.dcAddressStates" [searchable]="true" [clearable]="true"
             [ngModel]="host.formValues()[pfx('state')] || ''"
-            (ngModelChange)="host.collectFormField(pfx('state'), $event)"
+            (ngModelChange)="host.onPartyStateChange($event, keyPrefix)"
             placeholder="Select state">
+          </ng-select>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">District</label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
+            [items]="host.partyDistrictOptions(keyPrefix)" [searchable]="true" [clearable]="true"
+            [ngModel]="host.formValues()[pfx('district')] || ''"
+            (ngModelChange)="host.collectFormField(pfx('district'), $event)"
+            placeholder="Select district">
           </ng-select>
         </div>
         <div class="erp-form-group">
@@ -116,13 +176,11 @@
             (ngModelChange)="host.collectFormField(pfx('city'), $event)"
             placeholder="City or town" />
         </div>
-        <div class="erp-form-group">
-          <label class="erp-label">Pincode</label>
-          <input class="erp-input" type="text" maxlength="6"
-            [ngModel]="host.formValues()[pfx('pincode')] || ''"
-            (ngModelChange)="host.collectFormField(pfx('pincode'), $event)"
-            placeholder="6-digit pincode" />
-        </div>
+        @if (host.partyPincodeStateMismatch(keyPrefix); as mismatch) {
+          <div class="erp-form-group span-2">
+            <div class="erp-field-error"><i class="pi pi-exclamation-triangle"></i> {{ mismatch }}</div>
+          </div>
+        }
       }
     </div>
   </div>
@@ -214,10 +272,67 @@
   </div>
 
   @if (partyKind !== 'channelPartner') {
-    <app-inventory-gstin-list [host]="host" [keyPrefix]="keyPrefix"></app-inventory-gstin-list>
+    <app-inventory-gstin-list [host]="host" [keyPrefix]="keyPrefix" [required]="taxIdsRequired"></app-inventory-gstin-list>
   }
 
   @if (partyKind !== 'channelPartner') {
     <app-inventory-bank-details [host]="host" [keyPrefix]="keyPrefix"></app-inventory-bank-details>
+  }
+
+  <!-- 351: '+' beside Branch - adds a row to the Internal Branch master (shared list). -->
+  @if (addBranchOpen()) {
+    <div class="inventory-modal-backdrop">
+      <div class="inventory-modal">
+        <div class="inventory-modal-header">
+          <div>
+            <h3>Add Branch</h3>
+            <p>Pick an existing Cluster / Region or type a new one. All fields are optional - fill at least one.</p>
+          </div>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close" [disabled]="addSaving()" (click)="closeAddBranch()"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+          <div class="erp-form-group">
+            <!-- User 2026-12-19: popup fields optional - no asterisks. -->
+            <label class="erp-label">Cluster</label>
+            <input class="erp-input" type="text" maxlength="100" list="inv-internal-cluster-list" autocomplete="off"
+                   [ngModel]="addCluster()" (ngModelChange)="setAddCluster($event)" placeholder="e.g. Karimnagar" />
+            <datalist id="inv-internal-cluster-list">
+              @for (cluster of clusterOptions(); track cluster) {
+                <option [value]="cluster"></option>
+              }
+            </datalist>
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Region</label>
+            <input class="erp-input" type="text" maxlength="100" list="inv-internal-region-list" autocomplete="off"
+                   [ngModel]="addRegion()" (ngModelChange)="setAddRegion($event)" placeholder="e.g. Ramnagar Region" />
+            <datalist id="inv-internal-region-list">
+              @for (region of addRegionOptions; track region) {
+                <option [value]="region"></option>
+              }
+            </datalist>
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Branch Code</label>
+            <input class="erp-input" type="text" maxlength="20" autocomplete="off"
+                   [ngModel]="addCode()" (ngModelChange)="setAddCode($event)" placeholder="e.g. 010110" />
+          </div>
+          <div class="erp-form-group">
+            <label class="erp-label">Branch Name</label>
+            <input class="erp-input" type="text" maxlength="150" autocomplete="off"
+                   [ngModel]="addName()" (ngModelChange)="addName.set($event ?? '')" placeholder="e.g. GANDHIROAD" />
+          </div>
+          @if (addError()) {
+            <div class="text-danger small mt-2">{{ addError() }}</div>
+          }
+        </div>
+        <div class="inventory-modal-footer">
+          <button type="button" class="erp-btn btn-white" [disabled]="addSaving()" (click)="closeAddBranch()">Cancel</button>
+          <button type="button" class="erp-btn btn-primary" [disabled]="addSaving()" (click)="saveAddBranch()">
+            <i class="pi" [class.pi-check]="!addSaving()" [class.pi-spin]="addSaving()" [class.pi-spinner]="addSaving()"></i> Save
+          </button>
+        </div>
+      </div>
+    </div>
   }
 </div>

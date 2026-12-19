@@ -1,0 +1,194 @@
+<div class="module-page inventory-page">
+  <div class="inventory-shell">
+    <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+    <!-- Meter type form -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>{{ editingId() ? 'Edit Meter Type' : 'New Meter Type' }}</h3>
+          <p>A meter type is a kind of counter. Each leased asset gets its own meter of a type (a colour copier: one B/W and one Colour meter).</p>
+        </div>
+      </div>
+
+      <div class="inventory-form-grid inventory-config-grid">
+        <div class="erp-form-group">
+          <label class="erp-label">Meter Type Name <span class="text-danger">*</span></label>
+          <input class="erp-input" type="text" maxlength="100" placeholder="e.g. B/W copies"
+            [ngModel]="form().meterName" (ngModelChange)="setField('meterName', $event)" />
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Unit <span class="text-danger">*</span></label>
+          <input class="erp-input" type="text" maxlength="30" list="leaseMeterUnits" placeholder="copies, hours, kWh ..."
+            [ngModel]="form().unitName" (ngModelChange)="setField('unitName', $event)"
+            [readonly]="editing()?.inUse"
+            [title]="editing()?.inUse ? 'Used by leased assets: the unit cannot change.' : ''" />
+          <datalist id="leaseMeterUnits">
+            @for (u of unitSuggestions; track u) { <option [value]="u"></option> }
+          </datalist>
+          @if (editing()?.inUse) {
+            <small class="inventory-field-hint">Used by leased assets: the unit cannot change.</small>
+          }
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Code</label>
+          <input class="erp-input" type="text" maxlength="30" placeholder="Auto (MTR-001)"
+            [ngModel]="form().meterCode" (ngModelChange)="setField('meterCode', $event)" />
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Status</label>
+          <label class="inventory-labeled-switch status">
+            <input type="checkbox" [checked]="form().status === 'active'"
+              (change)="setField('status', $any($event.target).checked ? 'active' : 'inactive')" />
+            <span class="inventory-switch-track">
+              <span class="switch-text switch-on">Active</span>
+              <span class="switch-text switch-off">Inactive</span>
+            </span>
+          </label>
+        </div>
+        <div class="erp-form-group span-2">
+          <label class="erp-label">Description</label>
+          <textarea class="erp-input" rows="2" placeholder="Optional: what this counter measures"
+            [ngModel]="form().description" (ngModelChange)="setField('description', $event)"></textarea>
+        </div>
+      </div>
+
+      <div class="inventory-form-actions">
+        <button type="button" class="erp-btn btn-white" (click)="clear()"><i class="pi pi-times"></i> Clear</button>
+        <button type="button" class="erp-btn btn-primary" [disabled]="saving()" (click)="save()">
+          <i [class]="saving() ? 'pi pi-spin pi-spinner' : (editingId() ? 'pi pi-check' : 'pi pi-plus')"></i>
+          {{ saving() ? 'Saving...' : (editingId() ? 'Update' : 'Add') }}
+        </button>
+      </div>
+    </section>
+
+    <!-- Saved meter types -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>Meter Types</h3>
+          <p>Inactive types are not offered for new leased assets; meters already using them keep working.</p>
+        </div>
+      </div>
+      <div class="erp-table-toolbar tbl-toolbar-flush">
+        <span class="inventory-grid-range">{{ filteredMeterTypes().length }} of {{ meterTypes().length }}</span>
+        <div class="grid-export-actions">
+          <input class="erp-input inventory-grid-search" type="text" placeholder="Search meter types"
+            [ngModel]="search()" (ngModelChange)="search.set($event)" />
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table class="erp-table compact">
+          <thead>
+            <tr>
+              <th class="text-center">Actions</th>
+              <th>Code</th>
+              <th>Meter Type</th>
+              <th>Unit</th>
+              <th>Description</th>
+              <th>In Use</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            @if (loading()) {
+              <tr><td colspan="7" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...</td></tr>
+            } @else {
+              @for (m of filteredMeterTypes(); track m.id) {
+                <tr [class.lease-row-editing]="m.id === editingId()">
+                  <td class="text-center">
+                    <div class="inventory-row-actions">
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" (click)="edit(m)"><i class="pi pi-pencil"></i></button>
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm"
+                        [title]="m.status === 'active' ? 'Make inactive' : 'Make active'" (click)="toggleStatus(m)">
+                        <i [class]="m.status === 'active' ? 'pi pi-ban' : 'pi pi-check-circle'"></i>
+                      </button>
+                    </div>
+                  </td>
+                  <td>{{ m.meterCode }}</td>
+                  <td><strong>{{ m.meterName }}</strong></td>
+                  <td>{{ m.unitName }}</td>
+                  <td>{{ m.description || '-' }}</td>
+                  <td>{{ m.inUse ? 'Yes' : 'No' }}</td>
+                  <td>
+                    <span class="erp-badge" [class.badge-success]="m.status === 'active'" [class.badge-warning]="m.status !== 'active'">
+                      {{ m.status === 'active' ? 'Active' : 'Inactive' }}
+                    </span>
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7" class="text-center">No meter types yet. Add the first one above (e.g. B/W copies, copies).</td></tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Company lease settings -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>Lease Settings</h3>
+          <p>Company-wide rules for every lease contract.</p>
+        </div>
+      </div>
+
+      <div class="inventory-form-grid inventory-config-grid">
+        <div class="erp-form-group">
+          <label class="erp-label">Rent for part periods</label>
+          <select class="erp-input" [ngModel]="settings().prorataMode" (ngModelChange)="setSetting('prorataMode', $event)">
+            <option value="days">Pro-rata by days</option>
+            <option value="full">Whole cycle for any part</option>
+          </select>
+          <small class="inventory-field-hint">Applies when an asset is handed over or returned in the middle of a cycle.</small>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Lease invoices are created as</label>
+          <select class="erp-input" [ngModel]="settings().invoiceStatus" (ngModelChange)="setSetting('invoiceStatus', $event)">
+            <option value="draft">Draft (review, then post in Sales Invoice)</option>
+            <option value="posted">Posted directly</option>
+          </select>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Verify readings when saved</label>
+          <label class="inventory-labeled-switch yes-no">
+            <input type="checkbox" [checked]="settings().verifyOnSave" (change)="setSetting('verifyOnSave', $any($event.target).checked)" />
+            <span class="inventory-switch-track">
+              <span class="switch-text switch-on">Yes</span>
+              <span class="switch-text switch-off">No</span>
+            </span>
+          </label>
+          <small class="inventory-field-hint">No: a second person verifies readings before they can be billed.</small>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Bill assets still out after the contract ends</label>
+          <label class="inventory-labeled-switch yes-no">
+            <input type="checkbox" [checked]="settings().billAfterExpiry" (change)="setSetting('billAfterExpiry', $any($event.target).checked)" />
+            <span class="inventory-switch-track">
+              <span class="switch-text switch-on">Yes</span>
+              <span class="switch-text switch-off">No</span>
+            </span>
+          </label>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Contract number prefix</label>
+          <input class="erp-input" type="text" maxlength="10" [ngModel]="settings().contractPrefix" (ngModelChange)="setSetting('contractPrefix', $event)" />
+          <small class="inventory-field-hint">e.g. {{ settings().contractPrefix || 'LC' }}-26-00001</small>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Delivery challan prefix</label>
+          <input class="erp-input" type="text" maxlength="10" [ngModel]="settings().challanPrefix" (ngModelChange)="setSetting('challanPrefix', $event)" />
+          <small class="inventory-field-hint">e.g. {{ settings().challanPrefix || 'LDC' }}-26-00001</small>
+        </div>
+      </div>
+
+      <div class="inventory-form-actions">
+        <button type="button" class="erp-btn btn-white" (click)="loadSettings()"><i class="pi pi-refresh"></i> Reload</button>
+        <button type="button" class="erp-btn btn-primary" [disabled]="settingsSaving()" (click)="saveSettings()">
+          <i [class]="settingsSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-save'"></i> {{ settingsSaving() ? 'Saving...' : 'Save Settings' }}
+        </button>
+      </div>
+    </section>
+  </div>
+</div>
