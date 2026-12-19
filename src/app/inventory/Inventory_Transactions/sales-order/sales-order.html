@@ -280,6 +280,12 @@
                         <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row" (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
                         @if (soRowBundleProduct(row)) {
                           <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Kit (materials for this package)" (click)="openSoDraftKit(row)"><i class="pi pi-box"></i></button>
+                          <button type="button" class="erp-btn btn-icon btn-sm"
+                            [class.btn-primary]="soRowGstSplit(row).length"
+                            [class.btn-white]="!soRowGstSplit(row).length"
+                            [title]="soRowGstSplit(row).length ? 'GST split (on)' : 'GST split (off)'"
+                            (click)="openSoGstSplit(row)"><i class="pi pi-percentage"></i>
+                          </button>
                         }
                       </div>
                     </td>
@@ -391,7 +397,7 @@
               </tfoot>
             </table>
           </div>
-                    @if (soDraftKitOpen() !== null) {
+          @if (soDraftKitOpen() !== null) {
             <div class="pr-expand-content" style="margin-top:12px;">
               <div class="pr-expand-hdr">
                 <i class="pi pi-box"></i>
@@ -431,6 +437,68 @@
                 <button type="button" class="erp-btn btn-white btn-sm" (click)="addSoDraftKitRow()"><i class="pi pi-plus"></i> Add item</button>
                 <button type="button" class="erp-btn btn-white btn-sm" (click)="resetSoDraftKitToTemplate()"><i class="pi pi-refresh"></i> Reset to template</button>
                 <button type="button" class="erp-btn btn-primary btn-sm" (click)="closeSoDraftKit()"><i class="pi pi-check"></i> Done</button>
+              </div>
+            </div>
+          }
+                    <!-- 348: GST split of a Service Bundle line -->
+          @if (soDraftGstSplitOpen() !== null) {
+            @let splitPreview = soGstSplitPreview();
+            <div class="pr-expand-content" style="margin-top:12px;">
+              <div class="pr-expand-hdr">
+                <i class="pi pi-percentage"></i>
+                <span>GST split for {{ soGstSplitBundleName() }}</span>
+                <label style="margin-left:auto;display:flex;align-items:center;gap:6px;cursor:pointer;">
+                  <input type="checkbox" [ngModel]="soGstSplitRows().length > 0" (ngModelChange)="setSoGstSplitOn($event)" />
+                  Different GST rates on one price
+                </label>
+              </div>
+              @if (soGstSplitRows().length) {
+                <table class="pr-expand-items-table">
+                  <thead>
+                    <tr><th style="width:24%;">Portion</th><th>Share %</th><th>GST %</th><th>HSN / SAC</th><th class="text-right">Taxable</th><th class="text-right">GST</th><th></th></tr>
+                  </thead>
+                  <tbody>
+                    @for (s of soGstSplitRows(); track $index; let si = $index) {
+                      <tr>
+                        <td><input class="erp-input" type="text" maxlength="100" [ngModel]="s.portion_name" (ngModelChange)="setSoGstSplitCell(si, { portion_name: $event })" /></td>
+                        <td><input class="erp-input" type="number" min="0.01" max="99.99" step="any" style="width:90px;" [ngModel]="s.share_pct" (ngModelChange)="setSoGstSplitCell(si, { share_pct: $event === '' || $event === null ? null : +$event })" /></td>
+                        <td style="min-width:110px;">
+                          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="siGstRateOptions()" [clearable]="false" [searchable]="false"
+                            [ngModel]="s.gst_rate" (ngModelChange)="setSoGstSplitCell(si, { gst_rate: $event })" placeholder="GST %">
+                            <ng-template ng-label-tmp let-item="item">{{ item }}%</ng-template>
+                            <ng-template ng-option-tmp let-item="item">{{ item }}%</ng-template>
+                          </ng-select>
+                        </td>
+                        <td><input class="erp-input" type="text" maxlength="8" inputmode="numeric" style="width:110px;" [ngModel]="s.hsn_sac_code" (ngModelChange)="setSoGstSplitCell(si, { hsn_sac_code: $event })" /></td>
+                        <td class="text-right">{{ splitPreview?.portions?.[si]?.taxable_amount ?? '—' }}</td>
+                        <td class="text-right">{{ splitPreview?.portions?.[si]?.tax_amount ?? '—' }}</td>
+                        <td><button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove" (click)="removeSoGstSplitRow(si)"><i class="pi pi-trash"></i></button></td>
+                      </tr>
+                    }
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td><strong>Total</strong></td>
+                      <td [style.color]="soGstSplitTotalShare() === 100 ? null : '#d32f2f'"><strong>{{ soGstSplitTotalShare() }}%</strong></td>
+                      <td></td><td></td>
+                      <td class="text-right"><strong>{{ splitPreview?.taxable ?? '—' }}</strong></td>
+                      <td class="text-right"><strong>{{ splitPreview?.tax ?? '—' }}</strong></td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              } @else {
+                <span class="inventory-field-hint">No GST split on this line: the product's single GST rate applies.</span>
+              }
+              @if (soDraftGstSplitError()) {
+                <div class="inventory-save-error" style="margin-top:8px;"><span>{{ soDraftGstSplitError() }}</span></div>
+              }
+              <div class="grn-expand-actions">
+                @if (soGstSplitRows().length) {
+                  <button type="button" class="erp-btn btn-white btn-sm" (click)="addSoGstSplitRow()"><i class="pi pi-plus"></i> Add portion</button>
+                }
+                <button type="button" class="erp-btn btn-white btn-sm" (click)="resetSoGstSplitToProduct()"><i class="pi pi-refresh"></i> Reset to product default</button>
+                <button type="button" class="erp-btn btn-primary btn-sm" (click)="closeSoGstSplit()"><i class="pi pi-check"></i> Done</button>
               </div>
             </div>
           }

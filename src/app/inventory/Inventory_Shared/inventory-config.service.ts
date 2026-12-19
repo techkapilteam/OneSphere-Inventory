@@ -688,6 +688,13 @@ export interface InternalBranchItem {
   branch_code: string;
   branch_name: string;
 }
+// 348: one portion of a Service Bundle's GST split
+export interface ProductGstSplitRow {
+  portion_name: string;
+  share_pct: number | null;
+  gst_rate: number | null;
+  hsn_sac_code: string;
+}
 
 export interface ProductItem {
   id: number;
@@ -753,6 +760,8 @@ export interface ProductItem {
   uom_conversions?: ProductUomConversion[];
   applicable_variants?: ProductApplicableVariant[];
   bundle_composition?: ProductBundleItem[];
+    // 348: GST split of a Service Bundle
+  gst_split?: ProductGstSplitRow[];
   variant_stock_controls?: ProductVariantStockControl[];
   status: string;
   // True once this product has moved real stock/value through a posted
@@ -1865,6 +1874,13 @@ export class InventoryConfigService {
         condition_tracked: this.value(b, 'condition_tracked', 'conditionTracked', false),
         depreciation_linked: this.value(b, 'depreciation_linked', 'depreciationLinked', false),
       } as ProductBundleItem)),
+      // 348: GST split of a Service Bundle
+      gst_split: (item?.gst_split || item?.gstSplit || []).map((g: any) => ({
+        portion_name: this.value(g, 'portion_name', 'portionName', ''),
+        share_pct: this.value(g, 'share_pct', 'sharePct', null),
+        gst_rate: this.value(g, 'gst_rate', 'gstRate', null),
+        hsn_sac_code: this.value(g, 'hsn_sac_code', 'hsnSacCode', ''),
+      })),
       variant_stock_controls: (item?.variant_stock_controls || item?.variantStockControls || []).map((s: any) => ({
         variant_id: this.value(s, 'variant_id', 'variantId', 0),
         variant_name: this.value(s, 'variant_name', 'variantName', ''),
