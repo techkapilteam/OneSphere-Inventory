@@ -206,7 +206,8 @@ export class InventoryReportPageComponent implements OnInit {
     const dues = this.report().key === 'duesList';
     // Previous: const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise' } : {};
     // 324: + Region Wise (customer's Region from Customer Master).
-    const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise', region: 'Region Wise' } : {};
+    // 351: + Cluster Wise (customer's Cluster from the Internal Branch master).
+    const named: Record<string, string> = dues ? { customer: 'Customer Wise', branch: 'Branch Wise', cluster: 'Cluster Wise', region: 'Region Wise' } : {};
     const columns = this.report().columns;
     const ordered = dues
       ? [
@@ -475,8 +476,10 @@ export class InventoryReportPageComponent implements OnInit {
     // Dues List (user 2026-12-01): Region column hidden in the grid when
     // Group by = Customer Wise or Branch Wise.
     const hideRegion = this.report().key === 'duesList' && ['customer', 'branch'].includes(this.groupBy());
+    // 351: Cluster column hidden the same way.
+    // Previous: selected.includes(column.key) && !(hideRegion && column.key === 'region'));
     return this.report().columns.filter(column =>
-      selected.includes(column.key) && !(hideRegion && column.key === 'region'));
+      selected.includes(column.key) && !(hideRegion && (column.key === 'region' || column.key === 'cluster')));
   });
 
   readonly filteredRows = computed(() => this.rows().filter(row => this.matchesActiveFilters(row)));
@@ -528,8 +531,16 @@ export class InventoryReportPageComponent implements OnInit {
     // Previous: return Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
     const grouped = Array.from(groups.entries()).map(([label, groupRows]) => ({ label, rows: groupRows }));
     // Dues List: groups in A-Z order (Branch Wise rows arrive in customer order).
+    // Previous: plain A-Z, which put "Not specified" (250 rows) before RAMNAGAR REGION in
+    // Region Wise, so the real regions looked missing (user 2026-12-19). Now A-Z with
+    // "Not specified" always last.
     if (this.report().key === 'duesList') {
-      grouped.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+      const notSpecified = (label: string) => label.trim().toLowerCase() === 'not specified';
+      grouped.sort((a, b) => {
+        const na = notSpecified(a.label), nb = notSpecified(b.label);
+        if (na !== nb) return na ? 1 : -1;
+        return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+      });
     }
     return grouped;
   });
@@ -803,7 +814,8 @@ export class InventoryReportPageComponent implements OnInit {
     // format (not the screen's column chooser), amounts with 2 decimals.
     // Previous: if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch')) {
     // 324: Region Wise uses the Branch Wise layout with "REGION NAME :".
-    if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch' || groupKey === 'region')) {
+    // 351: Cluster Wise too ("CLUSTER NAME :").
+    if (this.report().key === 'duesList' && (groupKey === 'customer' || groupKey === 'branch' || groupKey === 'region' || groupKey === 'cluster')) {
       return this.duesListExportDocument(groupKey, to);
     }
 
@@ -964,7 +976,8 @@ export class InventoryReportPageComponent implements OnInit {
   //                  (12-02: was "Amount :" due-only / "Total Amount :").
   // Agent Name is printed blank - no agent is captured on the Sales Invoice.
   //  Region Wise (324) - same as Branch Wise with "REGION NAME : x" headings.
-  private duesListExportDocument(groupKey: 'customer' | 'branch' | 'region', asOn: Date | null): InventoryExportDocument {
+  //  Cluster Wise (351) - same as Branch Wise with "CLUSTER NAME : x" headings.
+  private duesListExportDocument(groupKey: 'customer' | 'branch' | 'region' | 'cluster', asOn: Date | null): InventoryExportDocument {
     const money = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const pdfDate = (value: unknown) => {
       const date = value ? new Date(String(value)) : null;
@@ -985,7 +998,9 @@ export class InventoryReportPageComponent implements OnInit {
     groups.forEach(group => {
       groupRowIndexes.push(rows.length);
       // Previous: rows.push(columns.map((_, index) => index === 0 ? (customerWise ? group.label : `BRANCH NAME : ${group.label}`) : ''));
-      const heading = customerWise ? group.label : `${groupKey === 'region' ? 'REGION NAME' : 'BRANCH NAME'} : ${group.label}`;
+      // Previous: `${groupKey === 'region' ? 'REGION NAME' : 'BRANCH NAME'} : ${group.label}`
+      const headingLabel = groupKey === 'region' ? 'REGION NAME' : groupKey === 'cluster' ? 'CLUSTER NAME' : 'BRANCH NAME';
+      const heading = customerWise ? group.label : `${headingLabel} : ${group.label}`;
       rows.push(columns.map((_, index) => index === 0 ? heading : ''));
       if (customerWise) {
         group.rows.forEach(row => rows.push(
@@ -1027,7 +1042,11 @@ export class InventoryReportPageComponent implements OnInit {
     }
 
     // Previous: const title = customerWise ? 'Customer Wise Dues List' : 'Branch Wise Dues List';
-    const title = customerWise ? 'Customer Wise Dues List' : groupKey === 'region' ? 'Region Wise Dues List' : 'Branch Wise Dues List';
+    // 351: + Cluster Wise.
+    const title = customerWise ? 'Customer Wise Dues List'
+      : groupKey === 'region' ? 'Region Wise Dues List'
+      : groupKey === 'cluster' ? 'Cluster Wise Dues List'
+      : 'Branch Wise Dues List';
     return {
       title,
       columns,

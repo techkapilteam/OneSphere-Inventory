@@ -199,7 +199,20 @@ export class PaymentReceiptVoucherComponent {
   // so it never picked up the "no future transaction dates" rule every other
   // Inventory transaction screen enforces via [maxDate]="maxTransactionDate".
   // Backdating stays unrestricted (no minDate), matching every other screen.
-  readonly maxVoucherDate = new Date();
+  // Previous: readonly maxVoucherDate = new Date();
+  // 2026-12-21: the template also binds [minDate] to lock Voucher Date to
+  // today. new Date() carries the current time, so today 00:00 fell below
+  // minDate and PrimeNG rendered the field blank. Both bounds are now pinned
+  // to today's midnight so the auto-filled date always shows.
+  maxVoucherDate = this.todayMidnight();
+  minVoucherDate = this.todayMidnight();
+  private todayMidnight(): Date { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
+  // Voucher Date always opens as today (on load, mode switch, after save).
+  private resetVoucherDateToToday(): void {
+    this.maxVoucherDate = this.todayMidnight();
+    this.minVoucherDate = this.todayMidnight();
+    this.voucherDate.set(this.toLocalIsoDate(new Date()));
+  }
 
   readonly drawerInvoice = signal<OutstandingInvoice | null>(null);
   readonly drawerHistory = signal<{ voucherNumber: string; date?: string; amount: number; status?: { text: string; cls: string; title?: string } }[]>([]);
@@ -528,7 +541,9 @@ export class PaymentReceiptVoucherComponent {
 
   today(): string { return this.toLocalIsoDate(new Date()); }
   onVoucherDateChange(value: Date | null): void {
-    this.voucherDate.set(value instanceof Date && !isNaN(value.getTime()) ? this.toLocalIsoDate(value) : '');
+    // Previous: this.voucherDate.set(value instanceof Date && !isNaN(value.getTime()) ? this.toLocalIsoDate(value) : '');
+    // 2026-12-21: never let Voucher Date go blank; fall back to today.
+    this.voucherDate.set(value instanceof Date && !isNaN(value.getTime()) ? this.toLocalIsoDate(value) : this.toLocalIsoDate(new Date()));
   }
   private toLocalIsoDate(d: Date): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -554,6 +569,7 @@ export class PaymentReceiptVoucherComponent {
 
   setMode(mode: VoucherMode): void {
     this.mode.set(mode);
+    this.resetVoucherDateToToday();
     this.selectedPartyIds.set([]);
     this.partyLoadSeq++;
     this.invoiceLoadsPending = 0;
@@ -1537,6 +1553,7 @@ export class PaymentReceiptVoucherComponent {
           r.details.bankSubType === 'CHEQUE' ? { ...r, details: { ...r.details, refNumber: '' } } : r));
         this.modeRows().forEach(r => this.loadBankDetails(r.details.bankId));
         this.narration.set('');
+        this.resetVoucherDateToToday();
         this.loadVouchers();
         if (this.hasParty()) this.reloadSelectedParties();
       },
