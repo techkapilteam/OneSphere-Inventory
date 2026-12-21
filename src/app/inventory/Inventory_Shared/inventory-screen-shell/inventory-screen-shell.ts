@@ -106,6 +106,7 @@ interface GridExportPayload {
   boldCellSegments?: { column: number; byRow: Array<string | undefined> };
     /** 348: extra ruled tables under the grid (Sales Invoice: tax summary by HSN/SAC and rate). */
   trailingTables?: InventoryExportTable[];
+    footNote?: string;
 }
 
 export interface PriceHintView {
@@ -8766,9 +8767,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   }
 
   runGridToolbarAction(tableId: string, action: 'print' | 'pdf' | 'excel'): void {
-    // Previous: const docStyledKeys = ['purchaseInvoice', 'salesInvoice', 'deliveryChallan'];
-    // Previous: const docStyledKeys = ['purchaseInvoice', 'salesInvoice', 'deliveryChallan', 'salesReturn'];
-    const docStyledKeys = ['purchaseInvoice', 'salesInvoice', 'deliveryChallan', 'salesReturn', 'purchaseReturn'];
+
+    const docStyledKeys = ['purchaseInvoice', 'salesInvoice', 'deliveryChallan', 'salesReturn', 'purchaseReturn','salesOrder'];
     if ((action === 'print' || action === 'pdf') && tableId === 'records'
       && docStyledKeys.includes(this.config?.key || '') && !this.expandedGrnId()) {
       this.saveMsg.set(`Expand a ${this.config?.title || 'record'} row first, then use Print or PDF for the document format.`);
@@ -8849,7 +8849,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     // Previous: if (key !== 'goodsReceipt' && key !== 'purchaseInvoice' && key !== 'debitNote' && key !== 'creditNote'
     //   && key !== 'salesInvoice' && key !== 'deliveryChallan' && key !== 'salesReturn') return null;
     if (key !== 'goodsReceipt' && key !== 'purchaseInvoice' && key !== 'debitNote' && key !== 'creditNote'
-      && key !== 'salesInvoice' && key !== 'deliveryChallan' && key !== 'salesReturn' && key !== 'purchaseReturn') return null;
+      && key !== 'salesInvoice' && key !== 'deliveryChallan' && key !== 'salesReturn' && key !== 'purchaseReturn' && key !== 'salesOrder') return null;
 
     const expandedId = this.expandedGrnId();
     if (!expandedId) return null;
@@ -8897,7 +8897,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
 
     const docNo = key === 'purchaseInvoice'
       ? String(record.pi_number || record.piNumber || '')
-      : key === 'salesInvoice'
+            : key === 'salesInvoice' || key === 'salesOrder'
         ? String(record.doc_number || record.docNumber || '')
         : key === 'deliveryChallan'
           ? String(record.dc_number || record.dcNumber || '')
@@ -8922,6 +8922,9 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     if (key === 'purchaseInvoice') {
       return this.purchaseInvoiceDocumentExportPayload(record, docNo, row, columns, rows);
     }
+    if (key === 'salesOrder') {
+      return this.salesOrderDocumentExportPayload(record, docNo, row, columns, rows);
+    }
 
     if (key === 'salesInvoice') {
       return this.salesInvoiceDocumentExportPayload(record, docNo, row, columns, rows);
@@ -8943,6 +8946,46 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     ];
 
     return { title: `${this.config?.title || 'Inventory'} - ${docNo || 'Selected Record'}`, fields, columns, rows };
+  }
+
+    /** Sales Order document: same layout as the Sales Invoice (letterhead, item grid with GST,
+   *  HSN summary for GST-split lines, totals, amount in words), titled "Sales Order". */
+  private salesOrderDocumentExportPayload(
+    record: any,
+    docNo: string,
+    row: string[],
+    fallbackColumns: string[],
+    fallbackRows: string[][]
+  ): GridExportPayload {
+    // The SO keeps its address in delivery_location; the invoice layout reads delivery_address / ship_address.
+    const deliveryLocation = String(record.delivery_location || record.deliveryLocation || '').trim();
+    const shaped = {
+      ...record,
+      delivery_address: record.delivery_address || record.deliveryAddress || deliveryLocation,
+      ship_address: record.ship_address || record.shipAddress || deliveryLocation,
+      customer_notes: record.customer_notes || record.customerNotes || record.remarks || ''
+    };
+    const base = this.salesInvoiceDocumentExportPayload(shaped, docNo, row, fallbackColumns, fallbackRows);
+    const deliveryDate = this.fullYearDateDisplay(record.delivery_date || record.deliveryDate) || '-';
+    const paymentTerms = String(record.payment_terms || record.paymentTerms || '').trim();
+    const fields: Array<[string, string]> = [];
+    (base.fields || [])
+      .filter(([label]) => label !== 'Warehouse' && label !== 'Vehicle No')
+      .forEach(([label, value]) => {
+        if (label === 'Invoice No') fields.push(['SO No', value]);
+        else if (label === 'Invoice Date') fields.push(['SO Date', value]);
+        else if (label === 'SO Reference') {
+          fields.push(['Delivery Date', deliveryDate]);
+          if (paymentTerms) fields.push(['Payment Terms', paymentTerms]);
+        } else fields.push([label, value]);
+      });
+    return {
+      ...base,
+      title: 'Sales Order',
+      fields,
+      footNote: 'This is a computer-generated document and does not require a signature.',
+      fileName: `Sales_Order_${docNo || 'Selected_Record'}`
+    };
   }
 
   private moneyValue(value: any): string {
@@ -9463,19 +9506,22 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       sum.sgst += sgst;
       sum.total += lineTotal;
       const serial = withSerials ? this.documentSerialText(item) : '';
+            // Kapil Power (21-Dec): one row per bundle job; its rates are listed in the HSN summary below
+      const rateText = split ? portions.map(p => String(p.rate)).join(' + ') : String(gstRate);
+      const halfText = split ? portions.map(p => String(Math.round((p.rate / 2) * 100) / 100)).join(' + ') : halfRate;
       const main = [
         '',
         [this.salesInvoicePrintItemName(this.purchaseInvoiceItemName(item)), serial, batchNo ? `BATCH NUMBER : ${batchNo}` : '']
           .filter(Boolean).join('\n'),
-        split ? '' : this.purchaseInvoiceItemHsn(item),          // 348: HSN / rate are on the portions
+        this.purchaseInvoiceItemHsn(item),                        // the product's own HSN (bundle job too)
         Number.isInteger(qty) ? String(qty) : this.moneyValue(qty),
         this.moneyValue(item?.rate ?? 0),
         this.moneyValue(gross),
         this.moneyValue(discount),
         this.moneyValue(taxable),
         ...(isInterstate
-          ? [split ? '' : String(gstRate), this.moneyValue(cgst)]
-          : [split ? '' : halfRate, this.moneyValue(cgst), split ? '' : halfRate, this.moneyValue(sgst)]),
+          ? [rateText, this.moneyValue(cgst)]
+          : [halfText, this.moneyValue(cgst), halfText, this.moneyValue(sgst)]),
         this.moneyValue(lineTotal)
       ];
       return { main, portionRows, serial: serial || undefined };
@@ -9493,7 +9539,6 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
     ordered.forEach((g: any, index: number) => {
       rows.push([String(index + 1), ...g.main.slice(1)]);
       serialByRow.push(g.serial);
-      g.portionRows.forEach((r: string[]) => { rows.push(r); serialByRow.push(undefined); });
     });
 
     // 338: each charge prints as its own line after the items (SAC, taxable, GST)
@@ -9789,6 +9834,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       boldCellSegments: rows.length && serialByRow.some(Boolean) ? { column: 1, byRow: serialByRow } : undefined,
       // 348: tax summary by HSN/SAC and rate when the invoice has a GST-split line
       trailingTables: hsnSummary ? [hsnSummary] : undefined,
+      footNote: 'This is a computer-generated invoice and does not require a signature.',
       fileName: `Sales_Invoice_${docNo || 'Selected_Record'}`
     };
   }
@@ -10175,6 +10221,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       signatures: payload.signatures,
       boldCellSegments: payload.boldCellSegments,
       trailingTables: payload.trailingTables,   // 348
+      footNote: payload.footNote,
       fileName: payload.fileName || payload.title
     };
   }
@@ -13144,9 +13191,18 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
    * amount calculation (grid Amount, footer, save payload) bills Service
    * lines at a quantity of 1. Stock products are unchanged (Qty x Rate).
    */
-  private salesInvoiceBillingQty(row: string[], qty: number): number {
-    if (this.config?.key !== 'salesInvoice' || !(qty > 0)) return qty;
-    return this.salesInvoiceRowIsServiceLine(row) ? 1 : qty;
+  // private salesInvoiceBillingQty(row: string[], qty: number): number {
+  //   if (this.config?.key !== 'salesInvoice' || !(qty > 0)) return qty;
+  //   return this.salesInvoiceRowIsServiceLine(row) ? 1 : qty;
+  // }
+
+    /**
+   * 357 (21-Dec-2026, decided by sir): every Sales Invoice line is Qty x Rate,
+   * services included. A lump-sum service is entered as Qty 1 (head-count etc.
+   * goes in the line remarks). Before, Service lines were always billed at qty 1.
+   */
+  private salesInvoiceBillingQty(_row: string[], qty: number): number {
+    return qty;
   }
 
   setEntryLineYesNoCell(rowIndex: number, columnIndex: number, checked: boolean): void {
@@ -14007,7 +14063,6 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
     const amountIndex = this.amountColumnIndex();
     if (qtyIndex < 0 || rateIndex < 0 || amountIndex < 0) return null;
 
-    // Service line on SI: billed at qty 1 (Rate = whole-service price).
     const qty = this.salesInvoiceBillingQty(row, this.parseCurrency(row[qtyIndex]));
     const rate = this.parseCurrency(row[rateIndex]);
     if (!Number.isFinite(qty) || !Number.isFinite(rate) || qty <= 0 || rate <= 0) return null;
@@ -15357,7 +15412,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
 
     if (amountIndex < 0 || qtyIndex < 0 || rateIndex < 0) return;
 
-    // Service line on SI: billed at qty 1 (Rate = whole-service price).
+
     const qty = this.salesInvoiceBillingQty(row, this.parseCurrency(row[qtyIndex]));
     const rate = this.parseCurrency(row[rateIndex]);
     const discountPercent = discountIndex >= 0 ? this.parseCurrency(row[discountIndex]) : 0;

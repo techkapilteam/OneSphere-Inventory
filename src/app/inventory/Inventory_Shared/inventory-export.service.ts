@@ -137,6 +137,8 @@ export interface InventoryExportDocument {
   /** Extra ruled tables printed under the main grid, in order (Purchase
    *  Report: GST-rate summary, then the Grand Total box). */
   trailingTables?: InventoryExportTable[];
+    /** PDF only: one line printed under the Bank Details / signatory box (Sales Invoice). */
+  footNote?: string;
 }
 
 /** A plain ruled table under the main grid (see trailingTables). */
@@ -1472,7 +1474,7 @@ export class InventoryExportService {
         y += 2 * s;
       }
       if (terms.length) y = this.drawPdfTerms(doc, terms, y) + 2;
-      if (document.bankDetails) this.drawPdfBankBox(doc, document.bankDetails, y);
+      if (document.bankDetails) this.drawPdfBankBox(doc, document.bankDetails, y, document.footNote);
     }
 
     const signatures = joined ? [] : (document.signatures || []);
@@ -1725,7 +1727,7 @@ export class InventoryExportService {
   // Boxed footer as on the earlier sale invoice report: Bank Details on the
   // left, a blank middle column, and "Certified …" / "For <Company>" /
   // Authorised Signatory on the right.
-  private drawPdfBankBox(doc: jsPDF, bankDetails: Array<[string, string]>, y: number): void {
+  private drawPdfBankBox(doc: jsPDF, bankDetails: Array<[string, string]>, y: number,footNote?: string): void {
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     const width = pageWidth - L_MARGIN - R_MARGIN;
@@ -1807,6 +1809,16 @@ export class InventoryExportService {
     doc.rect(L_MARGIN, boxTop, width, end - boxTop);
     doc.line(L_MARGIN + widths[0], boxTop, L_MARGIN + widths[0], end);
     // Previous: second divider at widths[0] + widths[1] (the double line).
+        // Kapil Power (21-Dec): e.g. "This is a computer-generated invoice ..."
+    if (footNote) {
+      let noteY = end + 5 * s;
+      if (noteY > pageHeight - 12) { doc.addPage(); noteY = 20; }
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8.5 * s);
+      doc.setTextColor(0, 0, 0);
+      doc.text(footNote, pageWidth / 2, noteY, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+    }
   }
 
     // Point 7: one bordered block joined directly under the items table:
