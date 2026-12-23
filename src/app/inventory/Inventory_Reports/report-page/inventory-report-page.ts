@@ -217,7 +217,11 @@ export class InventoryReportPageComponent implements OnInit {
       : columns;
     return [
       { label: 'No group', value: '' },
-      ...ordered.map(column => ({ label: named[column.key] ?? `Group by ${column.label}`, value: column.key }))
+      ...ordered.map(column => ({ label: named[column.key] ?? `Group by ${column.label}`, value: column.key })),
+      // Vendor Dues (user 2026-12-23): only MSME vendors, still vendor by vendor.
+      ...(this.report().key === 'vendorDues'
+        ? [{ label: 'Group by MSME Vendors', value: InventoryReportPageComponent.MSME_VENDORS_GROUP }]
+        : [])
     ];
   });
 
@@ -482,7 +486,34 @@ export class InventoryReportPageComponent implements OnInit {
       selected.includes(column.key) && !(hideRegion && (column.key === 'region' || column.key === 'cluster')));
   });
 
-  readonly filteredRows = computed(() => this.rows().filter(row => this.matchesActiveFilters(row)));
+  // Vendor Dues "Group by MSME Vendors": keeps only the vendors the report SP (360)
+  // tags "NAME (MSME)", so grid, totals, PDF, Excel and Print all follow it.
+  private static readonly MSME_VENDORS_GROUP = 'msmeVendors';
+  readonly msmeVendorsOnly = computed(() =>
+    this.report().key === 'vendorDues' && this.groupBy() === InventoryReportPageComponent.MSME_VENDORS_GROUP
+  );
+  // Group by dropdown. Vendor Dues: picking MSME Vendors shows the Due Date column,
+  // leaving it hides the column again (user 2026-12-23).
+  setGroupBy(value: string): void {
+    const wasMsme = this.msmeVendorsOnly();
+    this.groupBy.set(value);
+    const isMsme = this.msmeVendorsOnly();
+    if (wasMsme === isMsme) return;
+    this.visibleColumnKeys.update(keys => {
+      const others = keys.filter(key => key !== 'dueDate');
+      return isMsme ? [...others, 'dueDate'] : others;
+    });
+  }
+  // Row field to group on: MSME Vendors is grouped by vendor name.
+  private readonly groupField = computed(() => this.msmeVendorsOnly() ? 'supplier' : this.groupBy());
+
+  // Previous: readonly filteredRows = computed(() => this.rows().filter(row => this.matchesActiveFilters(row)));
+  readonly filteredRows = computed(() => {
+    const msmeOnly = this.msmeVendorsOnly();
+    return this.rows().filter(row =>
+      this.matchesActiveFilters(row) && (!msmeOnly || String(row['supplier'] ?? '').trim().endsWith('(MSME)'))
+    );
+  });
 
   readonly searchableRows = computed(() => {
     const search = this.searchText().trim().toLowerCase();
@@ -518,9 +549,12 @@ export class InventoryReportPageComponent implements OnInit {
   });
 
   readonly groupedRows = computed(() => {
-    const groupKey = this.groupBy();
+    // Previous: const groupKey = this.groupBy();
+    const groupKey = this.groupField();
     const rows = this.sortedRows();
     if (!groupKey) return [{ label: '', rows }];
+    // No MSME dues: one empty group, so the grid says "No records found".
+    if (this.msmeVendorsOnly() && !rows.length) return [{ label: 'MSME Vendors', rows }];
 
     const groups = new Map<string, InventoryReportRow[]>();
     rows.forEach(row => {
@@ -806,7 +840,8 @@ export class InventoryReportPageComponent implements OnInit {
     // then a subtotal line (columns marked total), like the on-screen grouping.
     const rows: string[][] = [];
     const groupRowIndexes: number[] = [];
-    const groupKey = this.groupBy();
+    // Previous: const groupKey = this.groupBy();
+    const groupKey = this.groupField();
     const toCells = (row: InventoryReportRow) => columns.map(column => this.formatCell(row[column.key], column));
 
     // Dues List (user 2026-11-30): the old "Customer Wise Dues List" and
@@ -827,7 +862,7 @@ export class InventoryReportPageComponent implements OnInit {
     if (vendorDuesLayout) {
       const firstTotalIndex = columns.findIndex(column => column.total);
       const totalLabelIndex = firstTotalIndex > 0 ? firstTotalIndex - 1 : 0;
-      this.groupedRows().forEach(group => {
+      this.groupedRows().filter(group => group.rows.length).forEach(group => {
         groupRowIndexes.push(rows.length);
         rows.push(columns.map((_, index) => index === 0 ? group.label : ''));
         group.rows.forEach(row => rows.push(columns.map(column => column.key === 'supplier' ? '' : this.formatCell(row[column.key], column))));
@@ -928,7 +963,10 @@ export class InventoryReportPageComponent implements OnInit {
     }
 
 
-    const exportTitle = this.report().key === 'vendorDues' ? 'Vendor Dues List' : this.report().title;
+    // Previous: const exportTitle = this.report().key === 'vendorDues' ? 'Vendor Dues List' : this.report().title;
+    const exportTitle = this.msmeVendorsOnly()
+      ? 'MSME Vendor Dues List'
+      : this.report().key === 'vendorDues' ? 'Vendor Dues List' : this.report().title;
 
     return {
       title: exportTitle,

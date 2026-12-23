@@ -356,6 +356,8 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['piNo', 'PI No', 'text', false, false],
       // Previous: ['piDate', 'PI Date', 'date', false, false],
       ['piDate', 'Purchase Invoice Date', 'date'],
+      // Hidden by default; switched on by "Group by MSME Vendors" (setGroupBy).
+      ['dueDate', 'Due Date', 'date', false, false],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['paidAmount', 'Paid', 'currency', true, false],
       ['dueAmount', 'Due Amount', 'currency', true],
