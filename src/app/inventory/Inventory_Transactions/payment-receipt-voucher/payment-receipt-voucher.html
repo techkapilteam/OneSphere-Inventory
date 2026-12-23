@@ -307,6 +307,10 @@
               [attr.maxlength]="narrationMaxLength"
               [ngModel]="narration()" (ngModelChange)="narration.set($event)" />
           </div>
+          <div class="erp-form-group span-2">
+            <label class="erp-label">Attachments</label>
+            <app-inventory-attachments #voucherFiles [docType]="attachmentDocType()" [docNumber]="nextVoucherNumber()" (uploaded)="loadVoucherIdsWithFiles()"></app-inventory-attachments>
+          </div>
           @if (mode() === 'pay' && tdsApplicable()) {
             <!-- Item 21: TDS is Service-triggered, not a manual toggle — this
                  block only ever appears because at least one selected invoice
@@ -405,6 +409,9 @@
                 <td class="text-center text-nowrap">
                   <button type="button" class="erp-btn btn-white btn-sm" title="Export PDF" (click)="printVoucher(v, 'Pdf')"><i class="pi pi-file-pdf"></i></button>
                   <button type="button" class="erp-btn btn-white btn-sm" title="Print" (click)="printVoucher(v, 'Print')"><i class="pi pi-print"></i></button>
+                  @if (hasFiles(v)) {
+                  <button type="button" class="erp-btn btn-white btn-sm" title="Attachments" (click)="filesVoucher.set(v)"><i class="pi pi-paperclip"></i></button>
+                  }
                 </td>
                 </tr>
               } @empty {
@@ -417,6 +424,20 @@
     </section>
   </div>
 </div>
+
+@if (filesVoucher(); as v) {
+  <div class="inventory-modal-backdrop" (click)="filesVoucher.set(null)">
+    <div class="inventory-modal" (click)="$event.stopPropagation()">
+      <div class="inventory-modal-header">
+        <h3>Attachments - {{ v.voucher_number }}</h3>
+        <button title="Close" type="button" class="erp-btn btn-white btn-icon btn-sm" (click)="filesVoucher.set(null)"><i class="pi pi-times"></i></button>
+      </div>
+      <div class="inventory-modal-body">
+        <app-inventory-attachments [docType]="attachmentDocType()" [docId]="v.id" [docNumber]="v.voucher_number" [readOnly]="true"></app-inventory-attachments>
+      </div>
+    </div>
+  </div>
+}
 
 @if (hasParty()) {
   <div class="pay-footer">

@@ -1,5 +1,5 @@
 import { CommonModule, formatDate } from '@angular/common';
-import { Component, computed, effect, inject, signal, ViewChildren, QueryList } from '@angular/core';
+import { Component, computed, effect, inject, signal, ViewChild, ViewChildren, QueryList } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 import { NgSelectModule } from '@ng-select/ng-select';
@@ -13,6 +13,8 @@ import { AvailableNote, CustomerAdvance, OutstandingInvoice, PaymentVoucher, Pay
 import { StickyFooterOffsetService } from '../../../core/services/Common/sticky-footer-offset.service';
 import { customerReceiptConfig, vendorPaymentConfig } from '../../Inventory_Shared/inventory-screen.model';
 import { InventoryScreenShell } from '../../Inventory_Shared/inventory-screen-shell/inventory-screen-shell';
+import { InventoryTransactionsService } from '../../Inventory_Shared/inventory-transactions.service';
+import { AttachmentTarget, InventoryAttachmentsComponent } from '../../Inventory_Shared/inventory-attachments/inventory-attachments.component';
 import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
 import { PaymentModeOption, PaymentModeSelectorComponent, PaymentModeSelectorValue, defaultBankPaymentModeValue } from '../../../shared/payment-mode-selector/payment-mode-selector.component';
 
@@ -62,7 +64,7 @@ function advanceKey(a: CustomerAdvance): string {
 @Component({
   selector: 'app-payment-receipt-voucher',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, NgSelectModule, DatePickerModule, ToastModule, InventoryScreenShell, PaymentModeSelectorComponent],
+  imports: [CommonModule, FormsModule, RouterModule, NgSelectModule, DatePickerModule, ToastModule, InventoryScreenShell, PaymentModeSelectorComponent, InventoryAttachmentsComponent],
   providers: [MessageService],
   templateUrl: './payment-receipt-voucher.html',
   styleUrl: './payment-receipt-voucher.scss'
@@ -77,6 +79,31 @@ export class PaymentReceiptVoucherComponent {
   private readonly exportService = inject(InventoryExportService);
 
   @ViewChildren(PaymentModeSelectorComponent) modeSelectors!: QueryList<PaymentModeSelectorComponent>;
+
+  private readonly txService = inject(InventoryTransactionsService);
+  /** Number this voucher will get; labels the picked files (MV58/26-27/1). */
+  readonly nextVoucherNumber = signal('');
+  // Bumped after a save, when the next number has moved on.
+  private readonly voucherNumberRefresh = signal(0);
+  // Receipts are numbered separately for Cash and Bank; an advance or
+  // settlement only voucher is not posted in Accounts and has its own number.
+  private readonly voucherNumberMode = computed<'cash' | 'bank' | 'none'>(() => {
+    if (this.settlementMode()) return 'none';
+    const rows = this.modeRows();
+    const entered = rows.filter(r => r.amount > 0);
+    const used = entered.length ? entered : rows;
+    const money = used.find(r => r.details.modeKey !== ADVANCE_MODE_KEY);
+    if (money) return money.details.modeKey === 'cash' ? 'cash' : 'bank';
+    return used.length ? 'none' : 'bank';
+  });
+
+  // Files of the voucher being entered (not the saved-voucher popup's box).
+  @ViewChild('voucherFiles') private voucherFiles?: InventoryAttachmentsComponent;
+  /** Saved voucher whose files popup is open. */
+  readonly filesVoucher = signal<PaymentVoucher | null>(null);
+  /** Saved vouchers that have files; null when that could not be loaded. */
+  private readonly voucherIdsWithFiles = signal<Set<number> | null>(new Set());
+  readonly attachmentDocType = computed(() => this.mode() === 'pay' ? 'vendor_payment' as const : 'customer_receipt' as const);
 
   readonly Math = Math;
 
@@ -529,6 +556,17 @@ export class PaymentReceiptVoucherComponent {
     // hasServiceAllocation() (see its getter below), no separate manual
     // toggle to keep in sync.
     effect(() => { if (!this.hasServiceAllocation()) this.tdsSection.set(''); });
+    // Keep the number shown against picked files in step with the mode and date.
+    effect(onCleanup => {
+      this.voucherNumberRefresh();
+      const sub = this.txService
+        .peekVoucherNumber(this.mode() === 'pay' ? 'payment' : 'receipt', this.voucherNumberMode(), this.voucherDate())
+        .subscribe({
+          next: res => this.nextVoucherNumber.set(res.data ?? ''),
+          error: () => this.nextVoucherNumber.set('') // only a label: files show as "File 1"
+        });
+      onCleanup(() => sub.unsubscribe());
+    });
     effect(() => { if (this.settlementMode() && !this.availableNotes().length) this.settlementMode.set(false); });
 
     this.paymentsService.getTdsCodes().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -567,8 +605,26 @@ export class PaymentReceiptVoucherComponent {
     return { text: 'Not set', cls: 'badge-success' };
   }
 
+  // Several customers = one voucher each, so every voucher gets the files.
+  private uploadVoucherFiles(targets: AttachmentTarget[]): void {
+    const count = this.voucherFiles?.pending().length ?? 0;
+    if (!count) return;
+    this.voucherFiles!.uploadPendingTo(targets).subscribe(failed => {
+      if (failed) {
+        this.messageService.add({
+          severity: 'error', summary: 'File upload failed', life: 10000,
+          detail: `The voucher is saved, but ${failed} file(s) were not uploaded. Click Retry under Attachments.`
+        });
+        return;
+      }
+      this.messageService.add({ severity: 'success', summary: 'Files attached', detail: targets.map(t => t.number).join(', '), life: 4000 });
+    });
+  }
+
   setMode(mode: VoucherMode): void {
     this.mode.set(mode);
+    this.filesVoucher.set(null);
+    this.voucherIdsWithFiles.set(new Set());
     this.resetVoucherDateToToday();
     this.selectedPartyIds.set([]);
     this.partyLoadSeq++;
@@ -607,7 +663,21 @@ export class PaymentReceiptVoucherComponent {
     }
   }
 
+  hasFiles(v: PaymentVoucher): boolean { return this.voucherIdsWithFiles()?.has(Number(v.id)) ?? true; }
+
+  loadVoucherIdsWithFiles(): void {
+    const docType = this.attachmentDocType();
+    this.txService.getDocIdsWithAttachments(docType)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: res => { if (docType === this.attachmentDocType()) this.voucherIdsWithFiles.set(new Set((res.data ?? []).map(Number))); },
+        // Unknown: show the icon on every row rather than hide files that exist.
+        error: () => { if (docType === this.attachmentDocType()) this.voucherIdsWithFiles.set(null); }
+      });
+  }
+
   private loadVouchers(): void {
+    this.loadVoucherIdsWithFiles();
     this.loadingVouchers.set(true);
     this.paymentsService.getPaymentVouchers(this.mode() === 'pay' ? 'payment' : 'receipt')
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -1341,6 +1411,7 @@ export class PaymentReceiptVoucherComponent {
   }
 
   save(): void {
+    if (this.voucherFiles?.compressing()) { this.notifyError('The PDF is still being compressed. Please wait and save again.'); return; }
     const parties = this.selectedParties();
     if (!parties.length) { this.notifyError('Select a ' + this.partyLabel().toLowerCase() + ' first.'); return; }
     const multi = this.isMultiParty();
@@ -1452,7 +1523,7 @@ export class PaymentReceiptVoucherComponent {
     this.isSaving.set(true);
     this.saveMsg.set('');
     this.saveError.set('');
-    this.postDrafts(drafts, 0, []);
+    this.postDrafts(drafts, 0, [], []);
   }
 
   // How much less this party's modes (cash / bank / advance, plus TDS on a payment)
@@ -1494,7 +1565,8 @@ export class PaymentReceiptVoucherComponent {
   private postDrafts(
     drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; accountId?: number; amount: number }[]; modeTotal: number }[],
     index: number,
-    posted: string[]
+    posted: string[],
+    savedVouchers: AttachmentTarget[]
   ): void {
     const draft = drafts[index];
     const party = draft.party;
@@ -1504,6 +1576,8 @@ export class PaymentReceiptVoucherComponent {
       this.saveError.set(detail);
       this.messageService.add({ severity: 'error', summary: 'Save failed', detail, life: 7000 });
       if (posted.length) {
+        this.uploadVoucherFiles(savedVouchers);
+        this.voucherNumberRefresh.update(n => n + 1);
         // Posted invoices are no longer outstanding — reload so they can't be posted twice.
         this.loadVouchers();
         this.reloadSelectedParties();
@@ -1529,7 +1603,8 @@ export class PaymentReceiptVoucherComponent {
         if (!res.success) { fail(res.message || 'Save failed.'); return; }
         const voucherNo = res.data?.voucher_number || 'Voucher';
         posted.push(voucherNo);
-        if (index + 1 < drafts.length) { this.postDrafts(drafts, index + 1, posted); return; }
+        savedVouchers.push({ id: Number(res.data?.id) || 0, number: voucherNo });
+        if (index + 1 < drafts.length) { this.postDrafts(drafts, index + 1, posted, savedVouchers); return; }
 
         this.isSaving.set(false);
         const settled = this.settlementMode();
@@ -1545,6 +1620,8 @@ export class PaymentReceiptVoucherComponent {
             : `${drafts.length} receipts posted successfully: ${drafts.map((d, i) => `${posted[i]} (${this.partyName(d.party)}, ${this.fmt(d.modeTotal)})`).join(', ')}.`,
           life: 5000
         });
+        this.uploadVoucherFiles(savedVouchers);
+        this.voucherNumberRefresh.update(n => n + 1);
         this.clearAllocations();
         // Re-fetch cheque lists so the leaf just used is no longer offered.
         this.bankDetailsRequested.clear();

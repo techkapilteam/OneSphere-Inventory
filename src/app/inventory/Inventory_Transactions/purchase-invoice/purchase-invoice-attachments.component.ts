@@ -1,7 +1,12 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, inject, signal } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl, SafeUrl } from '@angular/platform-browser';
+import { EMPTY, catchError, concatMap, from, switchMap, tap } from 'rxjs';
 import { InventoryTransactionsService, PurchaseInvoiceAttachment } from '../../Inventory_Shared/inventory-transactions.service';
+import {
+  ATTACHMENT_ACCEPT, ATTACHMENT_MAX_FILES, attachmentLabel, attachmentProblem,
+  compressLargePdfs, isSameAttachment, needsPdfCompression, nextAttachmentSeq, prepareAttachment
+} from '../../Inventory_Shared/inventory-attachments/attachment-file.util';
 
 // Item 11 — Purchase Invoice attachments upload + preview. Deliberately
 // bespoke to this one screen (not a generic Inventory_Shared component like
@@ -19,8 +24,8 @@ import { InventoryTransactionsService, PurchaseInvoiceAttachment } from '../../I
 //     attachments.sql + InventoryTransactionsController).
 //
 // The host renders this beside Remarks even before a Purchase Invoice has an
-// id. In that new-record state the picked file is kept as a local pending
-// selection, then the Purchase Invoice host calls attachPendingToPurchaseInvoice
+// id. In that new-record state the picked files are kept as a local pending
+// selection, shown as <PI number>/1, <PI number>/2 ..., then the Purchase Invoice host calls attachPendingToPurchaseInvoice
 // after Save Draft/Post returns a saved PI id.
 @Component({
   selector: 'app-purchase-invoice-attachments',
@@ -155,7 +160,6 @@ import { InventoryTransactionsService, PurchaseInvoiceAttachment } from '../../I
       display: inline-flex;
       align-items: center;
       height: 22px;
-      max-width: 74px;
       padding: 0 7px;
       border: 0;
       border-radius: 5px;
@@ -212,6 +216,8 @@ import { InventoryTransactionsService, PurchaseInvoiceAttachment } from '../../I
 })
 export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
   @Input() purchaseInvoiceId = 0;
+  /** PI number shown on the form; picked files are labelled <number>/<n>. */
+  @Input() purchaseInvoiceNumber = '';
   @Output() readonly attachmentListChange = new EventEmitter<PurchaseInvoiceAttachment[]>();
   @Output() readonly attachmentSaveComplete = new EventEmitter<{ purchaseInvoiceId: number; attachment: PurchaseInvoiceAttachment | null }>();
   @Output() readonly attachmentSaveFailed = new EventEmitter<{ purchaseInvoiceId: number; message: string }>();
@@ -219,9 +225,8 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
   private readonly txService = inject(InventoryTransactionsService);
   private readonly sanitizer = inject(DomSanitizer);
 
-  private static readonly ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'docx', 'xlsx', 'csv'];
-  private static readonly MAX_SIZE_BYTES = 25 * 1024 * 1024;
-  readonly acceptAttr = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,.csv';
+  readonly acceptAttr = ATTACHMENT_ACCEPT;
+  readonly maxFiles = ATTACHMENT_MAX_FILES;
 
   readonly attachments = signal<PurchaseInvoiceAttachment[]>([]);
   readonly loading = signal(false);
@@ -229,7 +234,8 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
   readonly uploadPending = signal(false);
   readonly uploadError = signal('');
   readonly deletingId = signal<number | null>(null);
-  readonly pendingFileName = signal('');
+  /** Picked but not uploaded yet (the PI has no id until it is saved). */
+  readonly pendingFiles = signal<File[]>([]);
   // Attachment PI Ref is mandatory: set when Save Draft / Post is attempted
   // with no file picked and none already saved on the PI.
   readonly requiredError = signal(false);
@@ -242,8 +248,10 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
   readonly previewImgUrl = signal<SafeUrl | null>(null);
   readonly previewFrameUrl = signal<SafeResourceUrl | null>(null);
 
+  /** A large PDF is being compressed; the entry must not be saved yet. */
+  readonly compressing = signal(false);
+  private pickSeq = 0;
   private previewObjectUrl: string | null = null;
-  private pendingFile: File | null = null;
 
   ngOnChanges(changes: SimpleChanges): void {
     if (!changes['purchaseInvoiceId']) return;
@@ -251,10 +259,10 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
     const invoiceId = Number(this.purchaseInvoiceId || 0);
     if (invoiceId) {
       this.loadAttachments();
-      if (this.pendingFile) this.attachPendingToPurchaseInvoice(invoiceId);
+      if (this.hasPendingAttachment()) this.attachPendingToPurchaseInvoice(invoiceId);
       return;
     }
-    if (!this.uploadPending() && !this.pendingFile) {
+    if (!this.uploadPending() && !this.hasPendingAttachment()) {
       this.clearCurrentAttachmentView();
     }
   }
@@ -278,38 +286,73 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
 
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
+    const picked = Array.from(input.files ?? []);
+    input.value = ''; // allow picking the same file again after removing it
+    if (!picked.length) return;
 
-    if (!this.validateFile(file)) {
-      input.value = '';
-      return;
+    const problems: string[] = [];
+    const accepted: File[] = [];
+    let room = this.maxFiles - this.attachments().length - this.pendingFiles().length;
+    for (const file of picked) {
+      const problem = attachmentProblem(file);
+      if (problem) { problems.push(problem); continue; }
+      if (this.pendingFiles().some(f => isSameAttachment(f, file))) continue; // duplicate
+      if (room <= 0) { problems.push(`${file.name}: only ${this.maxFiles} files are allowed.`); continue; }
+      accepted.push(file);
+      room--;
     }
-
-    this.uploadError.set('');
+    this.uploadError.set(problems.join(' '));
     this.listError.set('');
+    if (!accepted.length) return;
+
     this.requiredError.set(false);
+    if (!accepted.some(needsPdfCompression)) { this.addFiles(accepted, problems); return; }
+
+    const seq = ++this.pickSeq;
+    const invoiceId = this.purchaseInvoiceId;
+    this.compressing.set(true);
+    compressLargePdfs(accepted).then(result => {
+      if (seq !== this.pickSeq) return; // form cleared meanwhile
+      this.compressing.set(false);
+      if (invoiceId !== this.purchaseInvoiceId) return; // another PI was opened meanwhile
+      const allProblems = [...problems, ...result.problems];
+      this.uploadError.set(allProblems.join(' '));
+      if (result.files.length) this.addFiles(result.files, allProblems);
+    });
+  }
+
+  private addFiles(accepted: File[], problems: string[]): void {
     if (!this.purchaseInvoiceId) {
-      this.pendingFile = file;
-      this.pendingFileName.set(file.name);
-      input.value = '';
+      this.pendingFiles.update(list => [...list, ...accepted]);
       return;
     }
+    this.uploadFiles(accepted, this.purchaseInvoiceId, problems);
+  }
 
-    this.uploadFile(file, input);
+  isFull(): boolean {
+    return this.attachments().length + this.pendingFiles().length >= this.maxFiles;
+  }
+
+  pendingLabel(index: number): string {
+    return attachmentLabel(this.purchaseInvoiceNumber, nextAttachmentSeq(this.attachments()) + index);
+  }
+
+  /** "PI-0001/1.pdf" is shown as "PI-0001/1". */
+  savedLabel(attachment: PurchaseInvoiceAttachment): string {
+    return attachment.fileName.replace(/\.[^./]+$/, '');
   }
 
   hasPendingAttachment(): boolean {
-    return !!this.pendingFile;
+    return this.pendingFiles().length > 0;
   }
 
   /** True when a file is picked (new PI) or at least one ref is already saved on this PI. */
   hasAnyAttachment(): boolean {
-    return !!this.pendingFile || this.attachments().length > 0;
+    return this.hasPendingAttachment() || this.attachments().length > 0;
   }
 
   isBusy(): boolean {
-    return this.loading() || this.uploadPending();
+    return this.loading() || this.uploadPending() || this.compressing();
   }
 
   showRequiredError(show: boolean): void {
@@ -317,14 +360,20 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
   }
 
   attachPendingToPurchaseInvoice(purchaseInvoiceId: number): void {
-    if (!this.pendingFile || !purchaseInvoiceId || this.uploadPending()) return;
+    if (!this.hasPendingAttachment() || !purchaseInvoiceId || this.uploadPending()) return;
     this.purchaseInvoiceId = purchaseInvoiceId;
-    this.uploadFile(this.pendingFile);
+    this.uploadFiles(this.pendingFiles(), purchaseInvoiceId);
+  }
+
+  removePendingFile(index: number): void {
+    this.pendingFiles.update(list => list.filter((_, i) => i !== index));
+    this.uploadError.set('');
   }
 
   clearPendingAttachment(): void {
-    this.pendingFile = null;
-    this.pendingFileName.set('');
+    this.pickSeq++;
+    this.compressing.set(false);
+    this.pendingFiles.set([]);
     this.uploadError.set('');
   }
 
@@ -340,51 +389,46 @@ export class PurchaseInvoiceAttachmentsComponent implements OnChanges {
     this.uploadError.set(message);
   }
 
-  private validateFile(file: File): boolean {
-    const ext = (file.name.split('.').pop() || '').toLowerCase();
-    if (!PurchaseInvoiceAttachmentsComponent.ALLOWED_EXTENSIONS.includes(ext)) {
-      this.uploadError.set(`".${ext}" files aren't allowed. Allowed types: PDF, JPG, PNG, DOCX, XLSX, CSV.`);
-      return false;
-    }
-    if (file.size > PurchaseInvoiceAttachmentsComponent.MAX_SIZE_BYTES) {
-      this.uploadError.set('File exceeds the 25 MB upload limit.');
-      return false;
-    }
-    return true;
-  }
-
-  private uploadFile(file: File, input?: HTMLInputElement): void {
-    const targetPurchaseInvoiceId = Number(this.purchaseInvoiceId || 0);
-    if (!targetPurchaseInvoiceId) {
-      this.pendingFile = file;
-      this.pendingFileName.set(file.name);
-      if (input) input.value = '';
-      return;
-    }
-
+  // One after another, so the /1, /2 counts follow the order they were picked
+  // in. Files that fail stay in the pending list when they came from it.
+  private uploadFiles(files: File[], targetId: number, problems: string[] = []): void {
+    const saved: PurchaseInvoiceAttachment[] = [];
+    const failed: string[] = [];
+    let uploaded = 0;
     this.uploadError.set('');
     this.uploadPending.set(true);
 
-    this.txService.uploadPurchaseInvoiceAttachment(targetPurchaseInvoiceId, file).subscribe({
-      next: res => {
+    from(files).pipe(
+      concatMap(file => prepareAttachment(file).pipe(
+        switchMap(ready => this.txService.uploadPurchaseInvoiceAttachment(targetId, ready)),
+        tap(res => {
+          uploaded++;
+          if (res.data) saved.push(res.data);
+          this.pendingFiles.update(list => list.filter(f => f !== file));
+        }),
+        catchError(err => {
+          const message = this.errorMessage(err, 'Attachment upload failed - try again.');
+          failed.push(files.length > 1 ? `${file.name}: ${message}` : message);
+          return EMPTY;
+        })
+      ))
+    ).subscribe({
+      complete: () => {
         this.uploadPending.set(false);
-        if (input) input.value = '';
-        this.clearPendingAttachment();
-        const savedAttachment = res.data ? res.data as PurchaseInvoiceAttachment : null;
-        if (res.data) {
-          this.attachments.update(list => [savedAttachment as PurchaseInvoiceAttachment, ...list]);
-          this.attachmentListChange.emit(this.attachments());
+        if (saved.length === uploaded) {
+          if (uploaded) {
+            this.attachments.update(list => [...list, ...saved]);
+            this.attachmentListChange.emit(this.attachments());
+          }
         } else {
           this.loadAttachments();
         }
-        this.attachmentSaveComplete.emit({ purchaseInvoiceId: targetPurchaseInvoiceId, attachment: savedAttachment });
-      },
-      error: err => {
-        this.uploadPending.set(false);
-        if (input) input.value = '';
-        const message = this.errorMessage(err, 'Attachment upload failed - try again.');
-        this.uploadError.set(message);
-        this.attachmentSaveFailed.emit({ purchaseInvoiceId: targetPurchaseInvoiceId, message });
+        this.uploadError.set([...problems, ...failed].join(' '));
+        if (failed.length) {
+          this.attachmentSaveFailed.emit({ purchaseInvoiceId: targetId, message: failed.join(' ') });
+        } else {
+          this.attachmentSaveComplete.emit({ purchaseInvoiceId: targetId, attachment: saved.length === 1 ? saved[0] : null });
+        }
       }
     });
   }

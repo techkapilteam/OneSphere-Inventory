@@ -1596,6 +1596,7 @@ export class InventoryTransactionsService {
     return {
       id: Number(r?.id || 0),
       purchaseInvoiceId: Number(r?.purchaseInvoiceId ?? r?.purchase_invoice_id ?? 0),
+      seqNo: r?.seqNo ?? r?.seq_no ?? null,
       fileKey: r?.fileKey || r?.file_key || '',
       fileName: r?.fileName || r?.file_name || '',
       contentType: r?.contentType ?? r?.content_type ?? null,
@@ -3172,6 +3173,34 @@ export class InventoryTransactionsService {
     );
   }
 
+  // ── Vendor Payment / Customer Receipt / Debit Note attachments ──
+
+  getTransactionAttachments(docType: TransactionAttachmentDocType, docId: number): Observable<ApiResponse<TransactionAttachment[]>> {
+    return this.http.get<ApiResponse<TransactionAttachment[]>>(
+      this.url(`attachments/${docType}/${docId}`), { headers: this.headers() }
+    );
+  }
+
+  /** Ids of the documents that have at least one file. */
+  getDocIdsWithAttachments(docType: TransactionAttachmentDocType): Observable<ApiResponse<number[]>> {
+    return this.http.get<ApiResponse<number[]>>(this.url(`attachments/${docType}`), { headers: this.headers() });
+  }
+
+  uploadTransactionAttachment(docType: TransactionAttachmentDocType, docId: number, file: File): Observable<ApiResponse<TransactionAttachment>> {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return this.http.post<ApiResponse<TransactionAttachment>>(
+      this.url(`attachments/${docType}/${docId}/upload`), fd, { headers: this.headers() }
+    );
+  }
+
+  /** Number the next Vendor Payment / Customer Receipt will get (display only). */
+  peekVoucherNumber(voucherType: 'payment' | 'receipt', mode: 'cash' | 'bank' | 'none', date: string): Observable<ApiResponse<string>> {
+    return this.http.get<ApiResponse<string>>(
+      this.url(`attachments/next-voucher-number?voucherType=${voucherType}&mode=${mode}&date=${date}`), { headers: this.headers() }
+    );
+  }
+
   // Generic download-for-preview, shared plumbing behind Accounts/DownloadImage
   // (S3UploadService.DownloadFileAsync) -- fileName must be the bare,
   // GUID-prefixed name with no folder prefix (see 147_purchase_invoice_
@@ -3184,9 +3213,25 @@ export class InventoryTransactionsService {
   }
 }
 
+export type TransactionAttachmentDocType = 'vendor_payment' | 'customer_receipt' | 'debit_note';
+
+export interface TransactionAttachment {
+  id: number;
+  docType: TransactionAttachmentDocType;
+  docId: number;
+  seqNo: number;
+  fileKey: string;
+  /** <document no>/<n>.<ext> */
+  fileName: string;
+  contentType?: string | null;
+  fileSizeBytes?: number | null;
+  createdAt?: string | null;
+}
+
 export interface PurchaseInvoiceAttachment {
   id: number;
   purchaseInvoiceId: number;
+  seqNo?: number | null;
   fileKey: string;
   fileName: string;
   contentType?: string | null;

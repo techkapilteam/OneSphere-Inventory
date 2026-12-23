@@ -282,6 +282,7 @@
           }
           @if (field.key === 'remarks') {
           <app-purchase-invoice-attachments [purchaseInvoiceId]="editingId() || 0"
+            [purchaseInvoiceNumber]="attachmentPiNumber()"
             (attachmentListChange)="onPurchaseInvoiceAttachmentListChange($event)"
             (attachmentSaveComplete)="onPurchaseInvoiceAttachmentSaveComplete($event)"
             (attachmentSaveFailed)="onPurchaseInvoiceAttachmentSaveFailed($event)">
@@ -1054,10 +1055,10 @@
         <p class="inventory-field-hint">No reference found.</p>
         } @else {
         <div class="purchase-invoice-reference-list">
-          @for (attachment of purchaseInvoiceReferenceModalRefs(); track attachment.id; let refIndex = $index) {
+          @for (attachment of purchaseInvoiceReferenceModalRefs(); track attachment.id) {
           <div class="purchase-invoice-reference-row">
             <span class="purchase-invoice-reference-name" [title]="attachment.fileName">
-              Ref {{ refIndex + 1 }} - {{ attachment.fileName }}
+              {{ attachment.fileName }}
             </span>
             <button type="button" class="erp-btn btn-white btn-sm" [attr.aria-label]="'Preview ' + attachment.fileName"
               (click)="previewExpandedPiAttachment(attachment)">
