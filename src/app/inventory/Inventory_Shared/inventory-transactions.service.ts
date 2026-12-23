@@ -588,6 +588,11 @@ export interface PurchaseInvoice {
   vendor_invoice_dt?: string;
   due_date?: string;
   payment_terms?: string;
+  // Earliest GRN Date of the GRNs on this invoice (null for a direct invoice)
+  grn_date?: string | null;
+  // 359: MSME vendors only (null = not applicable)
+  written_payment_agreement?: boolean | null;
+  agreed_credit_days?: number | null;
   remarks?: string;
   subtotal: number;
   tax_amount: number;
@@ -1544,6 +1549,9 @@ export class InventoryTransactionsService {
       payment_terms: r?.paymentTerms || r?.payment_terms,
       remarks: r?.remarks,
       subtotal: Number(r?.subtotal || 0), tax_amount: Number(r?.taxAmount || r?.tax_amount || 0),
+      grn_date: r?.grnDate ?? r?.grn_date ?? null,
+      written_payment_agreement: r?.writtenPaymentAgreement ?? r?.written_payment_agreement ?? null,
+      agreed_credit_days: r?.agreedCreditDays ?? r?.agreed_credit_days ?? null,
       transport_charges: Number(r?.transportCharges ?? r?.transport_charges ?? 0) || 0,
       charges: r?.charges ?? [],
       charges_amount: Number(r?.chargesAmount ?? r?.charges_amount ?? 0) || 0,

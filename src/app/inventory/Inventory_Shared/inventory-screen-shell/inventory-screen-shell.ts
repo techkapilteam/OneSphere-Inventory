@@ -210,6 +210,8 @@ interface GlobalContactOption {
   isSupplier?: boolean;
   isCustomer?: boolean;
   isChannelPartner?: boolean;
+  // MSME registered in Contacts (global contacts only) — picker shows "(MSME)".
+  isMsme?: boolean;
   // Which backing table `id` points into — 'inv_contacts' for the
   // "+Add Global Contact" quick-add store, 'global_contact' for legacy
   // Accounts contacts (tbl_mst_contact). Undefined for the static demo array.
@@ -2011,6 +2013,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
       isSupplier: !!c.is_supplier,
       isCustomer: !!c.is_customer,
       isChannelPartner: !!c.is_channel_partner,
+      isMsme: source === 'global_contact' && !!c.is_msme,
       source
     });
     return [
@@ -3714,7 +3717,14 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return String(item?.mobile || item?.contact_mobile || '').trim();
   }
 
+  // Previous: name | phone only. MSME vendors (Contacts -> Supplier / Vendor
+  // MSME = Yes, sp_get_vendors 358) now read "NAME | PHONE (MSME)".
   private vendorOptionLabel(item: VendorItem): string {
+    const base = this.vendorBaseLabel(item);
+    return item.is_msme && base ? `${base} (MSME)` : base;
+  }
+
+  private vendorBaseLabel(item: VendorItem): string {
     const name = String(item.vendor_name || item.vendor_code || '').trim();
     const phone = this.vendorPhone(item);
     return [name, phone].filter(Boolean).join(' | ');
@@ -3728,6 +3738,7 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     const label = this.vendorOptionLabel(item);
     return this.mergeOptions([], [
       label,
+      this.vendorBaseLabel(item), // label without "(MSME)", e.g. older values
       name,
       code,
       phone,
@@ -10436,6 +10447,110 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
   //   if (field.options?.length) return field.options;
   //   return this.config?.key === 'salesReturn' ? this.customerOptions : this.vendorOptions;
   // }
+  // What the Party / Vendor box shows. A saved document reloads only the
+  // vendor name (e.g. "MUKESH ARELLA"), which is not one of the dropdown
+  // labels, so the box showed the bare name and no "(MSME)". Show the
+  // matching vendor's full label instead ("NAME | PHONE (MSME)"). The stored
+  // value is unchanged; save still resolves the vendor via findVendorBySelection.
+  private _vendorDisplayCache: { list: VendorItem[] | null; map: Map<string, string> } = { list: null, map: new Map() };
+
+  procurementVendorDisplayValue(field: InventoryField): any {
+    const raw = this.formFieldValue(field);
+    if (!raw || typeof raw !== 'string' || this.config?.key === 'salesReturn') return raw;
+
+    const list = this.loadedVendorObjects();
+    if (this._vendorDisplayCache.list !== list) {
+      this._vendorDisplayCache = { list, map: new Map() };
+    }
+    const cached = this._vendorDisplayCache.map.get(raw);
+    if (cached !== undefined) return cached;
+
+    const vendor = this.findVendorBySelection(raw);
+    const label = vendor ? this.vendorOptionLabel(vendor) : raw;
+    this._vendorDisplayCache.map.set(raw, label);
+    return label;
+  }
+
+  // ── Purchase Invoice: MSME written payment agreement (migration 359) ──
+  // Shown only when the selected vendor is MSME registered. MSMED Act s.15:
+  // a written agreement can allow at most 45 days; without one it is 15 days.
+  readonly msmeMaxCreditDays = 45;
+  readonly msmeNoAgreementCreditDays = 15;
+
+  readonly purchaseInvoiceVendorIsMsme = computed<boolean>(() => this.msmeVendorIn(this.formValues()));
+
+  // DD-MMM-YYYY (22-Dec-2026), same as the form's date pickers.
+  formDateDisplay(value: any): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(this.isoDateValue(value) || '');
+    if (!match) return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${match[3]}-${months[Number(match[2]) - 1]}-${match[1]}`;
+  }
+
+  private msmeVendorIn(v: Record<string, any>): boolean {
+    if (!v['vendorId'] && !v['vendor']) return false;
+    const vendor = this.vendorForRecord({ vendor_id: v['vendorId'], vendor_name: v['vendor'] });
+    // Vendor list not loaded yet (or vendor no longer listed): keep what the
+    // saved invoice already has, so an edit never wipes it.
+    return vendor ? !!vendor.is_msme : v['writtenPaymentAgreement'] != null;
+  }
+
+  // MSME vendor: Due Date is always the calculated date and cannot be edited.
+  purchaseInvoiceDueDateLocked(field: InventoryField): boolean {
+    return field.key === 'dueDate' && this.purchaseInvoiceVendorIsMsme();
+  }
+
+  // Locked Due Date shows the calculated date (an older draft too); a posted
+  // invoice shows what was saved.
+  purchaseInvoiceBodyDateValue(field: InventoryField): any {
+    if (!this.purchaseInvoiceDueDateLocked(field) || this.isCurrentRecordPosted()) return this.formFieldValue(field);
+    return this.datePickerValue(this.msmeDueDateFor(this.formValues()));
+  }
+
+  // Due Date for an MSME vendor (yyyy-MM-dd): GRN Date (earliest
+  // GRN of the invoice), or Vendor Invoice Date on a direct invoice, + 15 days
+  // or the agreed days. Null = not MSME, or the date / days are not filled yet.
+  private msmeDueDateFor(v: Record<string, any>): string | null {
+    if (!this.msmeVendorIn(v)) return null;
+    const base = this.isoDateValue(v['grnId'] ? v['grnDate'] : v['vendorInvoiceDate']);
+    const days = v['writtenPaymentAgreement'] === true
+      ? Number(v['agreedCreditDays'] || 0)
+      : this.msmeNoAgreementCreditDays;
+    if (!base || !(days >= 1 && days <= this.msmeMaxCreditDays)) return null;
+    const date = new Date(`${base}T00:00:00`);
+    if (Number.isNaN(date.getTime())) return null;
+    date.setDate(date.getDate() + days);
+    return this.isoDateValue(date);
+  }
+
+  setWrittenPaymentAgreement(agreed: boolean): void {
+    this.formValues.update(v => {
+      const next: Record<string, any> = {
+        ...v,
+        writtenPaymentAgreement: agreed,
+        agreedCreditDays: agreed ? (v['agreedCreditDays'] ?? '') : ''
+      };
+      next['dueDate'] = this.msmeDueDateFor(next);
+      return next;
+    });
+  }
+
+  // Digits only; the box is rewritten so a rejected character never stays visible.
+  setAgreedCreditDays(input: HTMLInputElement): void {
+    const digits = input.value.replace(/\D/g, '').slice(0, 3);
+    if (input.value !== digits) input.value = digits;
+    this.formValues.update(v => {
+      const next: Record<string, any> = { ...v, agreedCreditDays: digits };
+      next['dueDate'] = this.msmeDueDateFor(next);
+      return next;
+    });
+  }
+
+  agreedCreditDaysOutOfRange(): boolean {
+    const raw = String(this.formValues()['agreedCreditDays'] ?? '').trim();
+    return raw !== '' && !(Number(raw) >= 1 && Number(raw) <= this.msmeMaxCreditDays);
+  }
+
   procurementVendorHeaderOptions(field: InventoryField): string[] {
     // Previous: if (field.options?.length) return field.options;
     // The field's config options were the pre-backend demo list (INVENTORY_OPTIONS.suppliers:
@@ -10777,6 +10892,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       ...values,
       [field.key]: '',
       grnId: null,
+      grnDate: null,
       grnReference: '',
       vendorId: null,
       vendor: '',
@@ -10787,6 +10903,8 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       receivingLocation: '',
       vendorInvoiceNo: '',
       vendorInvoiceDate: null,
+      writtenPaymentAgreement: null,
+      agreedCreditDays: '',
       paymentTerms: '',
       dueDate: null
     }));
@@ -10802,6 +10920,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       ...values,
       [field.key]: 'Direct Purchase Invoice',
       grnId: null,
+      grnDate: null,
       grnReference: 'Direct Purchase Invoice',
       vendorId: null,
       vendor: '',
@@ -10812,6 +10931,8 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       receivingLocation: '',
       vendorInvoiceNo: '',
       vendorInvoiceDate: null,
+      writtenPaymentAgreement: null,
+      agreedCreditDays: '',
       paymentTerms: '',
       dueDate: null
     }));
@@ -17298,8 +17419,16 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       patch['piDate'] = piDate;
       patch['vendorInvoiceNo'] = docAny.vendor_invoice_no || docAny.vendorInvoiceNo || '';
       patch['vendorInvoiceDate'] = docAny.vendor_invoice_dt || docAny.vendorInvoiceDt || null;
+      // 359: another vendor's agreement must not carry over
+      if (Number(doc.vendor_id || 0) !== Number(this.formValues()['vendorId'] || 0)) {
+        patch['writtenPaymentAgreement'] = null;
+        patch['agreedCreditDays'] = '';
+      }
       patch['paymentTerms'] = paymentTerms;
+      patch['grnDate'] = this.isoDateValue(doc.doc_date);   // several GRNs: doc is the earliest one
       patch['dueDate'] = paymentTerms ? this.purchaseInvoiceDueDate(piDate, paymentTerms) : null;
+      const withGrn = { ...this.formValues(), ...patch };
+      if (this.msmeVendorIn(withGrn)) patch['dueDate'] = this.msmeDueDateFor(withGrn);
     } else if (key === 'purchaseReturn') {
       // A PI is now picked: drop the "Select a PI Reference..." /
       // "No posted Purchase Invoices..." message shown under the grid.
@@ -19839,8 +19968,14 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
   }
 
   private applyPurchaseInvoiceFieldDefaults(next: Record<string, any>, key: string, value: any): void {
+    const wasMsme = !!next['vendorId'] && this.msmeVendorIn({ vendorId: next['vendorId'] });
     if (key === 'vendor') {
       const vendor = this.findVendorBySelection(value);
+      // 359: another vendor's agreement must not carry over
+      if (Number(vendor?.id || 0) !== Number(next['vendorId'] || 0)) {
+        next['writtenPaymentAgreement'] = null;
+        next['agreedCreditDays'] = '';
+      }
       next['vendorId'] = vendor?.id ?? null;
       if (vendor?.payment_term_name) {
         next['paymentTerms'] = vendor.payment_term_name;
@@ -19851,7 +19986,17 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       this.applyReceivingLocationSelection(next, value);
     }
 
+    // MSME vendor: GRN Date / Vendor Invoice Date + 15 or agreed days. PI Date
+    // and Payment Terms do not move it.
+    if (this.msmeVendorIn(next)) {
+      if (key === 'vendor' || (key === 'vendorInvoiceDate' && !next['grnId'])) {
+        next['dueDate'] = this.msmeDueDateFor(next);
+      }
+      return;
+    }
+
     if (key === 'vendor' || key === 'piDate' || key === 'paymentTerms') {
+      if (key === 'vendor' && wasMsme) next['dueDate'] = null;   // drop the MSME vendor's date
       const terms = String(next['paymentTerms'] || '').trim();
       if (terms) {
         next['dueDate'] = this.purchaseInvoiceDueDate(next['piDate'], terms) || next['dueDate'] || null;
@@ -24502,6 +24647,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
         vendor: record.vendor_name || record.vendorName || '',
         grnId: record.grn_id ?? record.grnId ?? null,
         grnReference: record.grn_number || record.grnNumber || '',
+        grnDate: record.grn_date || null,
         branchId: record.branch_id ?? record.branchId ?? null,
         branch: record.branch_name || record.branchName || this.branchNameFromRecord(record),
         warehouseId: record.warehouse_id ?? record.warehouseId ?? null,
@@ -24511,6 +24657,10 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
         vendorInvoiceDate: this.datePickerValue(record.vendor_invoice_dt || record.vendorInvoiceDt),
         dueDate: this.datePickerValue(record.due_date || record.dueDate),
         paymentTerms: record.payment_terms || record.paymentTerms || '',
+        writtenPaymentAgreement: record.written_payment_agreement ?? null,   // 359
+        // "No" is stored as 15 days; the box is only for "Yes", so don't carry the 15 into it
+        agreedCreditDays: record.written_payment_agreement === true && record.agreed_credit_days != null
+          ? String(record.agreed_credit_days) : '',
         status: cap(record.status || 'draft'),
         remarks: record.remarks || '',
         transportCharges: Number(record.transport_charges || 0) ? String(record.transport_charges) : ''
@@ -24719,7 +24869,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       this.entryLineRows.set([this.blankLineRow()]);
       this.lineRefItemIdMap.set({});
       this.lineSerialUnitsMap.set({});
-      this.formValues.update(v => ({ ...v, grnId: null }));
+      this.formValues.update(v => ({ ...v, grnId: null, grnDate: null }));
       this.boundReferenceLabels.set([]);
       return;
     }
@@ -25933,10 +26083,18 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
         pi_date: this.isoDateValue(v['piDate']) || docDate('piDate'),
         vendor_invoice_no: v['vendorInvoiceNo'] || null,
         vendor_invoice_dt: this.isoDateValue(v['vendorInvoiceDate']),
-        due_date: this.isoDateValue(v['dueDate']),
+        // MSME vendor: always the calculated date
+        due_date: this.purchaseInvoiceVendorIsMsme() ? this.msmeDueDateFor(v) : this.isoDateValue(v['dueDate']),
         payment_terms: v['paymentTerms'] || null,
         remarks: v['remarks'] || null,
         status: status(v['status'], 'draft'),
+        // 359: MSME vendors only; null for everyone else
+        written_payment_agreement: this.purchaseInvoiceVendorIsMsme() ? v['writtenPaymentAgreement'] === true : null,
+        // Yes = days entered, No = 15
+        agreed_credit_days: !this.purchaseInvoiceVendorIsMsme() ? null
+          : v['writtenPaymentAgreement'] === true
+            ? this.optionalNumber(v['agreedCreditDays'])
+            : this.msmeNoAgreementCreditDays,
         transport_charges: 0,                       // 342: replaced by charges
         charges: this.siChargesPayload(),           // 342: Transport / Other ... on the vendor's bill
         items: this.purchasePiItems()
@@ -28046,6 +28204,12 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
         // represents that vendor invoice and must record its real number/date.
         if (!hasValue(payload['vendor_invoice_no'])) return 'Vendor Invoice No. is required for Purchase Invoice.';
         if (!hasValue(payload['vendor_invoice_dt'])) return 'Vendor Invoice Date is required for Purchase Invoice.';
+        if (payload['written_payment_agreement'] === true) {
+          const days = Number(payload['agreed_credit_days'] ?? 0);
+          if (!Number.isInteger(days) || days < 1 || days > this.msmeMaxCreditDays) {
+            return `Agreed Credit Period must be between 1 and ${this.msmeMaxCreditDays} days for an MSME vendor.`;
+          }
+        }
         if (!hasValue(payload['branch_id']) && !hasValue(payload['branch_name']) && !hasValue(payload['warehouse_id']) && !hasValue(payload['warehouse_name'])) {
           return 'Branch / Warehouse is required for Purchase Invoice.';
         }

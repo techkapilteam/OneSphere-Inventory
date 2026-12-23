@@ -15,7 +15,16 @@
         </ng-select>
         }
         @if (segmentBarTransactionReferenceField(); as refField) {
-        <div class="product-segment-reference">
+        <!-- MSME vendors only: GRN Date of the selected GRN (earliest, if several); hidden for a direct invoice -->
+        @if (purchaseInvoiceVendorIsMsme() && formValues()['grnId'] && formValues()['grnDate']; as grnDate) {
+        <div class="product-segment-reference" style="flex: 0 0 150px; width: 150px; min-width: 150px; order: 19;">
+          <label class="erp-label">GRN Date</label>
+          <input class="erp-input" type="text" readonly [value]="formDateDisplay(grnDate)"
+            title="Goods received date. If several GRNs are selected, the earliest one." />
+        </div>
+        }
+        <div class="product-segment-reference"
+          [style.margin-left]="purchaseInvoiceVendorIsMsme() && formValues()['grnId'] && formValues()['grnDate'] ? '0' : null">
           <label class="erp-label">{{ refField.label }}</label>
           <div [class.inventory-reference-picker-field]="transactionReferencePickerButtonVisible(refField)">
             @if (transactionReferenceUsesSelect(refField)) {
@@ -93,7 +102,7 @@
             <div class="inventory-field-with-add">
               <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
                 [items]="procurementVendorHeaderOptions(vendorField)" [searchable]="true" [clearable]="true"
-                [ngModel]="formFieldValue(vendorField)"
+                [ngModel]="procurementVendorDisplayValue(vendorField)"
                 (ngModelChange)="collectFormField(vendorField.key, $event); maybeAutoCode(vendorField.key, $event)"
                 [placeholder]="fieldTypingHint(vendorField)">
               </ng-select>
@@ -155,7 +164,7 @@
               <tr>
                 <td><input type="checkbox" [checked]="isPiGrnChecked(d.id)" (change)="togglePiGrn(d.id)" /></td>
                 <td><strong>{{ d.doc_number }}</strong></td>
-                <td>{{ gridDateDisplay(d.doc_date) }}</td>
+                <td>{{ formDateDisplay(d.doc_date) }}</td>
                 <td>
                   @for (it of d.items || []; track $index) {
                   <span>{{ it.product_name }} × {{ it.accepted_qty }}@if (!$last) {, }</span>
@@ -219,7 +228,9 @@
               </ng-select>
               } @else if (field.type === 'date') {
               <div class="inventory-date-wrap">
-                <p-datepicker [ngModel]="formFieldValue(field)" (ngModelChange)="collectFormField(field.key, $event)"
+                <!-- MSME vendor: Due Date is calculated and locked -->
+                <p-datepicker [ngModel]="purchaseInvoiceBodyDateValue(field)" (ngModelChange)="collectFormField(field.key, $event)"
+                  [disabled]="purchaseInvoiceDueDateLocked(field)"
                   [ngModelOptions]="{ standalone: true }" [maxDate]="bodyDateFieldMaxDate(field)" dateFormat="dd-M-yy"
                   placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body" styleClass="w-100"
                   inputStyleClass="erp-input inventory-date-input w-100">
@@ -244,6 +255,31 @@
               }
             </div>
           </div>
+          <!-- MSME vendors only: written payment agreement + agreed credit days (max 45) -->
+          @if (field.key === 'dueDate' && purchaseInvoiceVendorIsMsme()) {
+          <div class="erp-form-group">
+            <label class="erp-label">Written Payment Agreement</label>
+            <label class="inventory-labeled-switch yes-no">
+              <input type="checkbox" [checked]="formValues()['writtenPaymentAgreement'] === true"
+                (change)="setWrittenPaymentAgreement($any($event.target).checked)" />
+              <span class="inventory-switch-track">
+                <span class="switch-text switch-on">Yes</span>
+                <span class="switch-text switch-off">No</span>
+              </span>
+            </label>
+          </div>
+          @if (formValues()['writtenPaymentAgreement'] === true) {
+          <div class="erp-form-group">
+            <label class="erp-label">Agreed Credit Period (Days) <span class="text-danger">*</span></label>
+            <input #creditDays class="erp-input" type="text" inputmode="numeric" maxlength="3" autocomplete="off"
+              placeholder="Enter days (1 - 45)" [value]="formValues()['agreedCreditDays'] ?? ''"
+              (input)="setAgreedCreditDays(creditDays)" />
+            @if (agreedCreditDaysOutOfRange()) {
+            <small class="text-danger">Must be between 1 and {{ msmeMaxCreditDays }} days</small>
+            }
+          </div>
+          }
+          }
           @if (field.key === 'remarks') {
           <app-purchase-invoice-attachments [purchaseInvoiceId]="editingId() || 0"
             (attachmentListChange)="onPurchaseInvoiceAttachmentListChange($event)"
