@@ -300,8 +300,9 @@ export const INVENTORY_SCREEN_EXPLANATIONS: Record<string, string> = {
     'Use it to follow up on outstanding receivables.',
 
   'collection report':
-    'Collection Report lists every amount credited to customers under Sundry Debitors in a period: receipts, cleared cheques and journal vouchers, ' +
-    'with the invoice where there is one, and grand totals for cheque, cash and journal voucher.',
+    'Collection Report lists the money collected from customers in a period: receipts, cleared cheques, journal vouchers and advances received, ' +
+    'with the invoice where there is one, and grand totals for cheque, cash and journal voucher. ' +
+    'Advances adjusted against bills are shown separately and are not added to the total.',
 
   'pending document report':
     'Pending Document Report shows pending quantity and amount across purchase orders, GRNs, delivery challans, invoices and approvals, ' +

@@ -556,14 +556,15 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     groupId: 'customerSupplier',
     endpoint: 'collection-report',
     icon: 'pi pi-money-bill',
-    purpose: 'Money collected from customers in a period: every receipt, cleared cheque and JV credited to Sundry Debitors, with Cheque / Cash / JV totals.',
+    purpose: 'Money collected from customers in a period: receipts, cleared cheques, JVs and advances received. Advances adjusted against bills are shown separately and not added to the total.',
     audience: ['Accountant', 'Sales', 'Business Owner'],
     filters: ['branchId', 'fromDate', 'toDate', 'customerId'],
     summaryCards: [
       { label: 'Grand Total Cheque', valueKey: 'chequeAmount', icon: 'pi pi-credit-card', tone: 'blue' },
       { label: 'Grand Total Cash', valueKey: 'cashAmount', icon: 'pi pi-wallet', tone: 'green' },
       { label: 'Grand Total JV', valueKey: 'jvAmount', icon: 'pi pi-book', tone: 'amber' },
-      { label: 'Total Collection', valueKey: 'totalCollection', icon: 'pi pi-money-bill', tone: 'blue' }
+      { label: 'Total Collection', valueKey: 'totalCollection', icon: 'pi pi-money-bill', tone: 'blue' },
+      { label: 'Advance Adjusted (not in total)', valueKey: 'advanceAmount', icon: 'pi pi-replay', tone: 'green' }
     ],
     columns: cols([
       // Segment is auto-added to every report; hidden here, same as Dues List.
@@ -576,6 +577,7 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['invoiceDate', 'Invoice Date', 'date'],
       ['invoiceAmount', 'Invoice Amount', 'currency'],
       ['receivedAmount', 'Received Amount', 'currency', true],
+      ['adjustedAmount', 'Advance Adjusted', 'currency', true],
       ['mode', 'CHQ / CASH']
     ])  }),
   phaseOneReport({

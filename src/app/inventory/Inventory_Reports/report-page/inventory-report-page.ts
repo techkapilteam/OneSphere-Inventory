@@ -938,6 +938,16 @@ export class InventoryReportPageComponent implements OnInit {
             ? label
             : index === amountIndex ? this.formatCell(sumOfMode(modeType), amountColumn) : ''));
         });
+        // Advances adjusted against bills: own column and line, not part of TOTAL COLLECTION
+        // (already counted when the advance was received; user 2026-12-24).
+        const adjustedIndex = columns.findIndex(column => column.key === 'adjustedAmount');
+        const adjustedTotal = this.sortedRows().reduce((acc, row) => acc + this.numberValue(row['adjustedAmount']), 0);
+        if (adjustedIndex >= 0 && adjustedTotal) {
+          groupRowIndexes.push(rows.length);
+          rows.push(columns.map((_, index) => index === labelIndex
+            ? 'ADVANCE ADJUSTED (NOT IN TOTAL):'
+            : index === adjustedIndex ? this.formatCell(adjustedTotal, columns[adjustedIndex]) : ''));
+        }
       }
     }
 
