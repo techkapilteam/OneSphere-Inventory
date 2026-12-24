@@ -1334,6 +1334,9 @@ export class PaymentReceiptVoucherComponent {
       // Signature row in the lower part of the page (Vendor Payment and Customer Receipt).
       // Previous: ...(isPay ? {} : { signaturesAtBottom: true }),
       signaturesAtBottom: true,
+      // Vendor Payment: signature row right below Amount in Words, same as the
+      // Accounts Payment Voucher reprint. Customer Receipt stays low on the page.
+      signaturesBelowContent: isPay,
       // Vendor Payment: empty box above (Receiver's Signature) to sign/stamp in.
       firstSignatureBoxed: isPay,
       orientation: 'portrait',

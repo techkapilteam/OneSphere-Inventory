@@ -68,6 +68,9 @@ export interface InventoryExportDocument {
   signedBy?: string;
   /** PDF only: print the signature row in the lower part of the last page, ~7 cm above the page bottom (Customer Receipt). */
   signaturesAtBottom?: boolean;
+  /** PDF only, with signaturesAtBottom: print the row right below the content instead of
+   *  low on the page, same as the Accounts Payment Voucher reprint (Vendor Payment). */
+  signaturesBelowContent?: boolean;
   /** PDF only: draw an empty box above the FIRST signature caption, e.g. for the receiver's signature/stamp (Vendor Payment). */
   firstSignatureBoxed?: boolean;
   fileName?: string;
@@ -1489,7 +1492,10 @@ export class InventoryExportService {
       // row moves up to just below the content (room for the receiver box) and
       // only goes to a new page if it would reach the footer line.
       // Previous: ? (Math.max(lastY, y) + 20 > bottomSignY ? -1 : bottomSignY)
-      const pulledUpY = Math.max(bottomSignY, Math.max(lastY, y) + 28);
+      // signaturesBelowContent: always just below the content, no gap above the row.
+      // Previous: const pulledUpY = Math.max(bottomSignY, Math.max(lastY, y) + 28);
+      const belowContentY = Math.max(lastY, y) + 28;
+      const pulledUpY = document.signaturesBelowContent ? belowContentY : Math.max(bottomSignY, belowContentY);
       let signY = document.signaturesAtBottom
         ? (pulledUpY > pageHeight - 16 ? -1 : pulledUpY)
         : Math.max(lastY, y) + 25;
