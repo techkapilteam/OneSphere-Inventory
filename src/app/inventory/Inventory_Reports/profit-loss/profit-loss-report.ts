@@ -295,7 +295,8 @@ export class ProfitLossReportComponent {
     // pad = space above and below a row: 5.7mm rows in the Trading Account,
     // 5.3mm in the Profit & Loss Account, as in the old print.
     const bodySide = (row: SideRow, pad: number): CellInput[] => {
-      const fontStyle = ['group', 'subtotal', 'total', 'bold'].includes(row.kind) ? 'bold' as const : 'normal' as const;
+      // Account heads (sub group headings, e.g. SALARIES AND WAGES) are bold too (user 2026-12-24).
+      const fontStyle = ['group', 'subgroup', 'subtotal', 'total', 'bold'].includes(row.kind) ? 'bold' as const : 'normal' as const;
       if (row.kind === 'group') {
         // A group heading runs over the empty amount columns, so it stays on one line.
         return [{
