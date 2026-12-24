@@ -185,9 +185,11 @@ export class ProfitLossReportComponent {
       const pct = `${Math.abs(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
       return value < 0 && Math.abs(value) >= 0.005 ? `(${pct})` : pct;
     }
-    const rounded = Math.round(value);
+    // With paise, like Schedule TB, so the printed figures add up exactly.
+    // Previous: whole rupees - Math.round(value), maximumFractionDigits: 0.
+    const rounded = Math.round(value * 100) / 100;
     if (rounded === 0) return '-';
-    const text = Math.abs(rounded).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+    const text = Math.abs(rounded).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return rounded < 0 ? `(${text})` : text;
   }
 
@@ -243,12 +245,14 @@ export class ProfitLossReportComponent {
     const headSize = 9.84;     // company, title, column heads, group headings, footer. Previous: 10
     const line = 0.34;         // 0.96pt solid black rules. Previous: 0.25, dark grey
     const minLabelW = 48;
-    // Amount columns at least 22mm so amounts like (1,23,45,678) stay on one line.
-    const neededW = 2 * (minLabelW + n * 22) + 2 * margin;
+    // Amount columns at least 28mm so amounts with paise like (12,34,56,789.00)
+    // stay on one line. Previous: 22mm (whole rupees).
+    const minNumW = 28;
+    const neededW = 2 * (minLabelW + n * minNumW) + 2 * margin;
     const pageW = Math.max(297, neededW);          // A4 landscape, wider when many months
     const pageH = (pageW * 210) / 297;
     const sideW = (pageW - 2 * margin) / 2;
-    const numW = Math.max(22, Math.min(28, (sideW - minLabelW) / n));
+    const numW = Math.max(minNumW, Math.min(32, (sideW - minLabelW) / n));
     const labelW = sideW - n * numW;
     const centreX = margin + sideW;
     const rightX = pageW - margin;
@@ -588,7 +592,8 @@ export class ProfitLossReportComponent {
       right: { label: 'TOTAL', kind: 'total', amounts: assets.total }
     });
     const difference = this.sumBy(keys, key => assets.total[key] - liabilities.total[key]);
-    if (keys.some(key => Math.round(difference[key]) !== 0)) {
+    // Paise are shown now, so a paise difference is shown too. Previous: Math.round(difference[key]) !== 0.
+    if (keys.some(key => Math.round(difference[key] * 100) !== 0)) {
       rows.push({ left: { label: 'DIFFERENCE (Assets - Liabilities)', kind: 'bold', amounts: difference }, right: BLANK });
     }
     return [{ leftTitle: 'Liabilities', rightTitle: 'Assets', rows }];
