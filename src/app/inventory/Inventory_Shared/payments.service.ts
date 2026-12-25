@@ -60,6 +60,8 @@ export interface AvailableNote {
   note_date?: string;
   reason?: string;
   return_number?: string;
+  /** Purchase / Sales Invoice the note was raised against. */
+  invoice_number?: string;
   total_amount: number;
   applied_amount: number;
   outstanding: number;
@@ -298,6 +300,7 @@ export class PaymentsService {
       note_date: r?.noteDate ?? r?.note_date,
       reason: r?.reason,
       return_number: r?.returnNumber ?? r?.return_number,
+      invoice_number: r?.invoiceNumber ?? r?.invoice_number,
       total_amount: r?.totalAmount ?? r?.total_amount ?? 0,
       applied_amount: r?.appliedAmount ?? r?.applied_amount ?? 0,
       outstanding: r?.outstanding ?? 0

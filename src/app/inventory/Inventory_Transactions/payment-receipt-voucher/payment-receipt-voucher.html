@@ -141,6 +141,7 @@
                   <th style="width:36px"></th>
                   <th>Note No</th>
                   @if (isMultiParty()) { <th>{{ partyLabel() }}</th> }
+                  <th>Invoice No</th>
                   <th>Date</th>
                   <th>From Return</th>
                   <th>Reason</th>
@@ -155,6 +156,7 @@
                     <td><input type="checkbox" class="cb" [checked]="isNoteSelected(note)" (change)="toggleNote(note, $any($event.target).checked)" /></td>
                     <td>{{ note.note_number }}</td>
                     @if (isMultiParty()) { <td>{{ partyNameOf(partyOfNote(note.note_id)) }}</td> }
+                    <td>{{ note.invoice_number || '—' }}</td>
                     <td>{{ fmtDate(note.note_date) }}</td>
                     <td>{{ note.return_number || '—' }}</td>
                     <td>{{ note.reason || '—' }}</td>
@@ -191,7 +193,7 @@
               @if (Math.abs(totalAllocated() - totalNotesApplied()) < 0.5) {
                 <span class="pay-ok">✓ Fully settled</span>
               } @else if (totalNotesApplied() < totalAllocated()) {
-                <span class="pay-warn">Notes fall short by {{ fmt(totalAllocated() - totalNotesApplied()) }}</span>
+                <span class="pay-warn">Part settlement — {{ fmt(totalAllocated() - totalNotesApplied()) }} stays due</span>
               } @else {
                 <span class="pay-warn">Notes exceed the invoices by {{ fmt(totalNotesApplied() - totalAllocated()) }} — reduce the Apply Amount</span>
               }

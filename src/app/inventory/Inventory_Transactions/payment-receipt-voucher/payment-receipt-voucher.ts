@@ -400,7 +400,8 @@ export class PaymentReceiptVoucherComponent {
   // the percentage and amount" requirement. Zero unless TDS is applicable
   // AND a section has actually been picked (rate otherwise unknown).
   readonly tdsAmount = computed(() =>
-    this.tdsApplicable() && this.tdsSection() && this.tdsRate() > 0
+    // A settlement pays nothing, so no TDS; it is deducted when the balance is paid.
+    !this.settlementMode() && this.tdsApplicable() && this.tdsSection() && this.tdsRate() > 0
       // Whole rupees (Previous: Math.round(this.tdsBaseAmount() * this.tdsRate() / 100 * 100) / 100)
       ? Math.round(this.tdsBaseAmount() * this.tdsRate() / 100)
       : 0
@@ -422,7 +423,7 @@ export class PaymentReceiptVoucherComponent {
   // (GST-inclusive, unlike TDS's taxableInAllocated() base — no CBDT
   // GST-exclusion circular applies to TCS the way it does to TDS).
   readonly tcsAmount = computed(() =>
-    this.tcsThresholdCrossed() && this.tcsPercentage() > 0
+    !this.settlementMode() && this.tcsThresholdCrossed() && this.tcsPercentage() > 0
       // Whole rupees (Previous: Math.round(this.referenceTotal() * this.tcsPercentage() / 100 * 100) / 100)
       // Previous: Math.round(this.referenceTotal() * this.tcsPercentage() / 100)
       // (the part paid by an advance was charged when the advance was paid)
@@ -526,7 +527,9 @@ export class PaymentReceiptVoucherComponent {
       if (s.allocated <= 0.005) { this.notifyError(`${who}tick at least one ${doc} to settle.`); return; }
       if (s.notes <= 0.005) { this.notifyError(`${who}tick the ${note} to settle with.`); return; }
       if (s.notes > s.allocated + 0.5) { this.notifyError(`${who}the ${note}s applied (${this.fmt(s.notes)}) are more than the ${doc}s (${this.fmt(s.allocated)}). Reduce the Apply Amount to ${this.fmt(s.allocated)}.`); return; }
-      if (s.reference >= 0.5) { this.notifyError(`${who}the ${note}s applied (${this.fmt(s.notes)}) do not cover the ${doc}s (${this.fmt(s.allocated)}). Raise the Apply Amount, or turn Settlement off and add a ${this.mode() === 'pay' ? 'payment' : 'receipt'} mode for the balance.`); return; }
+      // Previous: if (s.reference >= 0.5) -> error, the notes had to cover the invoices in full.
+      // Part settlement is allowed now: save() allocates only the note value (oldest
+      // invoice first) and the balance stays outstanding.
     }
     this.save();
   }
@@ -1470,7 +1473,13 @@ export class PaymentReceiptVoucherComponent {
       // Previous: Customer Receipt only (this.mode() === 'receipt'); Vendor Payment too now.
       // (no mode at all is left to the "Add at least one receipt mode" check below)
       const hasMode = activeModeRows.some(r => this.rowParty(r) === party.id);
-      const shortBy = hasMode ? this.receiptShortFor(party.id, multi) : 0;
+      // Previous: const shortBy = hasMode ? this.receiptShortFor(party.id, multi) : 0;
+      // Invoice + note ticked and no mode entered = a settlement, from either button:
+      // what the notes don't cover stays due on the invoices.
+      const settling = !hasMode && (summaries.get(party.id)?.notes ?? 0) > 0;
+      const uncovered = summaries.get(party.id)?.reference ?? 0;
+      const shortBy = settling ? (uncovered >= 0.5 ? Math.round(uncovered * 100) / 100 : 0)
+        : hasMode ? this.receiptShortFor(party.id, multi) : 0;
       const allocated = this.trimAllocations(selectedInvoices, shortBy);
       const allocations = selectedInvoices
         .filter(inv => (allocated.get(inv.invoice_id) ?? 0) > 0)
@@ -1501,20 +1510,26 @@ export class PaymentReceiptVoucherComponent {
         .map(r => ({ adv: this.findAdvance(this.rowParty(r), r.details.advanceNo), amount: r.amount }))
         .filter((x): x is { adv: CustomerAdvance; amount: number } => !!x.adv)
         .map(x => ({ sourceNo: x.adv.source_no, accountId: x.adv.account_id, amount: x.amount }));
-      return { party, allocations, noteAllocations, modes, advances, reference: summaries.get(party.id)?.reference ?? 0, modeTotal: rows.reduce((s, r) => s + r.amount, 0) };
+      return { party, allocations, noteAllocations, modes, advances, settling, reference: summaries.get(party.id)?.reference ?? 0, modeTotal: rows.reduce((s, r) => s + r.amount, 0) };
     }).filter(d => d.allocations.length || d.noteAllocations.length || d.modes.length || d.advances.length);
 
     if (!drafts.length) { this.notifyError('Nothing to save — allocate an amount.'); return; }
+    // A note saved without an invoice is used up while the invoice stays due.
+    const noteOnly = drafts.find(d => d.noteAllocations.length > 0 && d.allocations.length === 0);
+    if (noteOnly) {
+      const note = this.mode() === 'pay' ? 'Debit Note' : 'Credit Note';
+      this.notifyError(`${multi ? `${this.partyName(noteOnly.party)}: ` : ''}Tick at least one ${this.docLabel()} to use this ${note}.`);
+      return;
+    }
     // Previous: const noMode = drafts.find(d => d.modes.length === 0 && d.reference > 0.005);
-    // Settlement: a paise leftover under 0.50 (e.g. invoice 76,309 vs debit note
-    // 76,308.52) is rounding — settle() already allows it, so don't ask for a mode.
-    const settling = this.settlementMode();
-    const noMode = drafts.find(d => d.modes.length === 0 && d.advances.length === 0 && (settling ? d.reference >= 0.5 : d.reference > 0.005));
+    // Previous: ... (settling ? d.reference >= 0.5 : d.reference > 0.005)
+    // Only an invoice ticked (no note): a mode is needed. Invoice + note needs none.
+    const noMode = drafts.find(d => !d.settling && d.modes.length === 0 && d.advances.length === 0);
     if (noMode) {
       this.notifyError('Add at least one ' + (this.mode() === 'pay' ? 'payment' : 'receipt') + ' mode' + (multi ? ` for ${this.partyName(noMode.party)}.` : '.'));
       return;
     }
-    if (this.mode() === 'pay' && this.tdsApplicable() && !this.tdsSection()) {
+    if (drafts.some(d => !d.settling) && this.mode() === 'pay' && this.tdsApplicable() && !this.tdsSection()) {
       this.notifyError('This payment includes a Service invoice — select the applicable TDS section.');
       return;
     }
@@ -1566,7 +1581,7 @@ export class PaymentReceiptVoucherComponent {
   // Posts the per-party vouchers one after another so voucher numbers come out
   // in order; stops at the first failure and reports what was already posted.
   private postDrafts(
-    drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; accountId?: number; amount: number }[]; modeTotal: number }[],
+    drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; accountId?: number; amount: number }[]; settling: boolean; modeTotal: number }[],
     index: number,
     posted: string[],
     savedVouchers: AttachmentTarget[]
@@ -1594,10 +1609,11 @@ export class PaymentReceiptVoucherComponent {
       partyName: this.partyName(party),
       partyGstin: (party as VendorItem).gstin,
       narration: this.narration(),
-      tdsAmount: this.mode() === 'pay' ? this.tdsAmount() : 0,
-      tdsSection: this.mode() === 'pay' ? this.tdsSectionCode() : undefined,
-      tcsAmount: this.mode() === 'pay' ? this.tcsAmount() : 0,
-      tcsPercentage: this.mode() === 'pay' && this.tcsPercentage() > 0 ? this.tcsPercentage() : null,
+      // A settlement pays nothing, so no TDS / TCS on it.
+      tdsAmount: this.mode() === 'pay' && !draft.settling ? this.tdsAmount() : 0,
+      tdsSection: this.mode() === 'pay' && !draft.settling ? this.tdsSectionCode() : undefined,
+      tcsAmount: this.mode() === 'pay' && !draft.settling ? this.tcsAmount() : 0,
+      tcsPercentage: this.mode() === 'pay' && !draft.settling && this.tcsPercentage() > 0 ? this.tcsPercentage() : null,
       allocations: [...draft.allocations, ...draft.noteAllocations],
       modes: draft.modes,
       advances: draft.advances
@@ -1610,7 +1626,8 @@ export class PaymentReceiptVoucherComponent {
         if (index + 1 < drafts.length) { this.postDrafts(drafts, index + 1, posted, savedVouchers); return; }
 
         this.isSaving.set(false);
-        const settled = this.settlementMode();
+        // Previous: const settled = this.settlementMode();
+        const settled = drafts.every(d => d.settling);
         this.saveMsg.set(settled ? `${posted.join(', ')} settled successfully.` : `${posted.join(', ')} posted successfully.`);
         this.messageService.add({
           severity: 'success',
