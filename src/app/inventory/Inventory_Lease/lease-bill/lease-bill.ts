@@ -71,12 +71,18 @@ export class InventoryLeaseBillComponent implements OnInit {
   });
   readonly selected = computed(() => this.visibleDue().filter(d => this.rows()[d.contractId]?.selected));
   readonly selectedTotal = computed(() => this.selected().reduce((s, d) => s + this.amount(d), 0));
+  readonly selectedGst = computed(() => this.selected().reduce((s, d) => s + this.gst(d), 0));
+  readonly selectedGrand = computed(() => this.selectedTotal() + this.selectedGst());
 
   // ── history ───────────────────────────────────────────────────────────────
   readonly bills = signal<LeaseBill[]>([]);
   readonly openBills = signal<Record<number, boolean>>({});
 
+  /** Lease Settings: invoices are posted at once ("posted") or left as drafts ("draft"). */
+  readonly postDirectly = signal(false);
+
   ngOnInit(): void {
+    this.api.getSettings().subscribe({ next: res => this.postDirectly.set(res.data?.invoiceStatus === 'posted'), error: () => {} });
     this.loadDue();
     this.loadBills();
   }
@@ -144,6 +150,12 @@ export class InventoryLeaseBillComponent implements OnInit {
     return r.preview ? r.preview.total : (toIso(r.billTo) === d.periodTo ? d.total : 0);
   }
 
+  /** GST of the amount above (same source). */
+  gst(d: LeaseDueRow): number {
+    const r = this.row(d);
+    return r.preview ? (r.preview.taxTotal ?? 0) : (toIso(r.billTo) === d.periodTo ? (d.taxTotal ?? 0) : 0);
+  }
+
   canSelect(d: LeaseDueRow): boolean {
     const r = this.row(d);
     if (!r.billTo || d.state === 'ended') return false;
@@ -191,7 +203,9 @@ export class InventoryLeaseBillComponent implements OnInit {
     if (!chosen.length) { this.toast.error('Tick the contracts to bill.'); return; }
     if (!this.invoiceDate()) { this.toast.error('Enter the invoice date.'); return; }
     const total = this.selectedTotal().toFixed(2);
-    if (!window.confirm(`Create ${chosen.length} lease bill(s) for ₹${total} before GST as DRAFT Sales Invoice(s)?`)) return;
+    const grand = this.selectedGrand().toFixed(2);
+    const how = this.postDirectly() ? 'and POST the Sales Invoice(s) (accounts entries are made now)' : 'as DRAFT Sales Invoice(s)';
+    if (!window.confirm(`Create ${chosen.length} lease bill(s): ₹${total} + GST = ₹${grand}, ${how}?`)) return;
     this.generating.set(true);
     this.results.set([]);
     this.api.generateBills({

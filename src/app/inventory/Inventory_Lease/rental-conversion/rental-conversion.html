@@ -1,0 +1,176 @@
+<div class="module-page inventory-page">
+  <div class="inventory-shell">
+    <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+    <!-- New conversion -->
+    <section class="inventory-section">
+      <div class="rac-mode">
+        <button type="button" class="erp-btn btn-sm" [class.btn-primary]="direction() === 'to_lease'" [class.btn-white]="direction() !== 'to_lease'"
+          (click)="setDirection('to_lease')"><i class="pi pi-arrow-right"></i> To Lease Asset</button>
+        <button type="button" class="erp-btn btn-sm" [class.btn-primary]="direction() === 'own_use'" [class.btn-white]="direction() !== 'own_use'"
+          (click)="setDirection('own_use')"><i class="pi pi-arrow-left"></i> Back to own use</button>
+        <span class="inventory-field-hint">
+          @if (direction() === 'to_lease') { Sale stock or your own Fixed Assets become Lease Assets, so they can go on a lease contract. }
+          @else { A Lease Asset (not on a contract) becomes a Fixed Asset for the company's own use. }
+        </span>
+      </div>
+
+      @if (!typeOk()) {
+        <p class="rac-warning"><i class="pi pi-exclamation-triangle"></i>
+          @if (direction() === 'to_lease') { No active Product Type <strong>Lease Asset</strong>, so nothing can be converted. }
+          @else { No active <strong>Fixed Asset</strong> Product Type for own use. }
+        </p>
+      }
+
+      <div class="inventory-transaction-header">
+        <div class="erp-form-group">
+          <label class="erp-label">Date <span class="text-danger">*</span></label>
+          <div class="inventory-date-wrap">
+            <p-datepicker [ngModel]="conversionDate()" (ngModelChange)="conversionDate.set($event)" [ngModelOptions]="{ standalone: true }"
+              [maxDate]="today" dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false"
+              appendTo="body" styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+            <i class="pi pi-calendar inventory-date-icon"></i>
+          </div>
+        </div>
+
+        <div class="erp-form-group inventory-header-col-6">
+          <label class="erp-label">{{ direction() === 'to_lease' ? 'Product (sale stock or own Fixed Asset)' : 'Lease Asset' }} <span class="text-danger">*</span></label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="productOptions()" bindLabel="label" bindValue="productId"
+            [searchable]="true" [clearable]="true" [loading]="loadingOptions()" [ngModel]="productId()" (ngModelChange)="selectProduct($event)"
+            [placeholder]="direction() === 'to_lease' ? 'Serial-tracked products in stock at your branch' : 'Lease Assets in stock (not on a contract)'"
+            [notFoundText]="direction() === 'to_lease' ? 'No serial-tracked stock or Fixed Asset in stock here' : 'No Lease Asset in stock here'"></ng-select>
+          @if (product(); as p) {
+            <small class="inventory-field-hint"><i class="pi pi-tag"></i> {{ p.typeName }} · {{ p.categoryName || '-' }} · {{ p.serialsInStock }} serial(s) in stock</small>
+          }
+        </div>
+
+        @if (product()) {
+          <div class="erp-form-group inventory-header-col-6">
+            <label class="erp-label">Becomes ({{ targetClass() }})</label>
+            <div class="rac-rental">
+              <strong>{{ rentalName() }}</strong>
+              <span class="erp-badge" [ngClass]="firstTime() ? 'badge-info' : 'badge-success'">{{ firstTime() ? 'Created on save' : 'Exists, reused' }}</span>
+            </div>
+          </div>
+
+          <div class="erp-form-group inventory-header-col-6">
+            <label class="erp-label">Category @if (firstTime()) { <span class="text-danger">*</span> }</label>
+            @if (firstTime()) {
+              <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="categories()" bindLabel="categoryName" bindValue="categoryId"
+                [searchable]="true" [clearable]="true" [ngModel]="categoryId()" (ngModelChange)="categoryId.set($event)"
+                [placeholder]="direction() === 'to_lease' ? 'e.g. Leased Office Equipment' : 'e.g. IT HARDWARE ACCESSORIES'"></ng-select>
+              <small class="inventory-field-hint">Chosen once. Debit ledger: {{ direction() === 'to_lease' ? 'Lease Asset' : 'Fixed Asset' }} - &lt;category&gt;.</small>
+            } @else {
+              <input class="erp-input" type="text" [value]="product()!.rentalCategoryName || '-'" readonly />
+              <small class="inventory-field-hint">Fixed by the existing product. To change it, edit "{{ rentalName() }}" in Product Master.</small>
+            }
+          </div>
+
+          <div class="erp-form-group" style="grid-column: 1 / -1">
+            <label class="erp-label">
+              Serial numbers <span class="text-danger">*</span>
+              @if (serials().length > 1) { <a class="rac-link" (click)="selectAllSerials()">Select all ({{ serials().length }})</a> }
+            </label>
+            <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="serials()" bindLabel="serialNo" bindValue="serialUnitId"
+              [multiple]="true" [closeOnSelect]="false" [searchable]="true" [clearable]="true" [loading]="loadingSerials()"
+              [ngModel]="serialUnitIds()" (ngModelChange)="serialUnitIds.set($event ?? [])"
+              placeholder="Pick the in-stock serials to convert" notFoundText="No serials in stock"></ng-select>
+          </div>
+        }
+
+        <div class="erp-form-group" style="grid-column: 1 / -1">
+          <label class="erp-label">Remarks</label>
+          <input class="erp-input" type="text" maxlength="500" [ngModel]="remarks()" (ngModelChange)="remarks.set($event)"
+            placeholder="e.g. taken from sales stock for rent to customer X" />
+        </div>
+      </div>
+
+      <div class="inventory-form-actions">
+        <span class="inventory-field-hint">
+          @if (product() && serialUnitIds().length) {
+            {{ serialUnitIds().length }} unit(s) → {{ rentalName() }}. Valued at their cost; one JV, no GST.
+          } @else { Only Lease Assets can be picked on a lease contract. }
+        </span>
+        <button type="button" class="erp-btn btn-primary" [disabled]="saving() || !typeOk() || !product() || !serialUnitIds().length" (click)="post()">
+          <i [class]="saving() ? 'pi pi-spin pi-spinner' : 'pi pi-sync'"></i>
+          {{ saving() ? 'Converting...' : 'Convert & Post' }}
+        </button>
+      </div>
+    </section>
+
+    <!-- Conversions -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div><h3>Conversions</h3><p>To Lease Asset: cancel only while none of its units has been on a lease contract. Back to own use: while the units are still in stock.</p></div>
+      </div>
+      <div class="rac-filters">
+        <input class="erp-input" type="text" placeholder="Search no, product or serial" [ngModel]="search()" (ngModelChange)="search.set($event)"
+          (keyup.enter)="loadList()" />
+        <ng-select class="erp-ng-select inventory-ng-select" [items]="statusOptions" bindLabel="label" bindValue="id" [searchable]="false"
+          [clearable]="true" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); loadList()" placeholder="All statuses"></ng-select>
+        <button type="button" class="erp-btn btn-white btn-sm" (click)="loadList()"><i class="pi pi-search"></i> Search</button>
+      </div>
+
+      <div class="tbl-wrap">
+        <table class="erp-table compact">
+          <thead>
+            <tr>
+              <th class="text-center" style="width:90px">Actions</th>
+              <th>No</th><th>Date</th><th>Kind</th><th>From</th><th>To</th><th>Serials</th>
+              <th>Category</th><th class="text-end">Cost</th><th>JV</th><th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of rows(); track r.id) {
+              <tr [class.rac-cancelled]="r.status === 'cancelled'">
+                <td class="text-center">
+                  <div class="inventory-row-actions">
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Details" (click)="toggle(r)">
+                      <i [class]="expandedId() === r.id ? 'pi pi-chevron-up' : 'pi pi-chevron-down'"></i></button>
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" [title]="cancelTitle(r)" [disabled]="!r.canCancel"
+                      (click)="cancel(r)"><i class="pi pi-ban"></i></button>
+                  </div>
+                </td>
+                <td><strong>{{ r.conversionNo }}</strong></td>
+                <td>{{ date(r.conversionDate) }}</td>
+                <td>{{ directionLabels[r.direction] || r.direction }}</td>
+                <td>{{ r.sourceProductName }}<br><small class="inventory-field-hint">{{ r.sourceTypeName }}</small></td>
+                <td>{{ r.direction === 'reclass' ? '(same product)' : r.rentalProductName }}<br><small class="inventory-field-hint">{{ r.targetTypeName }}</small></td>
+                <td>{{ r.serialNos || '-' }}</td>
+                <td>{{ r.faCategoryName || '-' }}</td>
+                <td class="text-end">{{ r.totalCost | number: '1.2-2' }}</td>
+                <td>{{ r.jvNo || '-' }}@if (r.cancelJvNo) { <br><small>{{ r.cancelJvNo }}</small> }</td>
+                <td><span class="erp-badge" [ngClass]="r.status === 'cancelled' ? 'badge-danger' : 'badge-success'">
+                  {{ r.status === 'cancelled' ? 'Cancelled' : 'Posted' }}</span></td>
+              </tr>
+              @if (expandedId() === r.id) {
+                <tr class="rac-detail">
+                  <td colspan="11">
+                    <div class="rac-detail-grid">
+                      <div><span>Branch</span>{{ r.warehouseName || r.branchName || '-' }}</div>
+                      <div><span>Remarks</span>{{ r.remarks || '-' }}</div>
+                      @if (r.status === 'cancelled') {
+                        <div><span>Cancelled</span>{{ date(r.cancelledAt) }} · {{ r.cancelReason }}</div>
+                      }
+                    </div>
+                    <table class="erp-table compact rac-items">
+                      <thead><tr><th>#</th><th>Serial</th><th class="text-end">Cost</th><th>On a lease</th></tr></thead>
+                      <tbody>
+                        @for (i of r.items; track i.id) {
+                          <tr><td>{{ i.lineNo }}</td><td>{{ i.serialNo }}</td><td class="text-end">{{ i.unitCost | number: '1.2-2' }}</td>
+                            <td>{{ i.onLease ? 'Yes' : 'No' }}</td></tr>
+                        }
+                      </tbody>
+                    </table>
+                  </td>
+                </tr>
+              }
+            } @empty {
+              <tr><td colspan="11" class="text-center">{{ listLoading() ? 'Loading...' : 'No conversions yet.' }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
