@@ -145,15 +145,7 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     // Previous: filters: ['branchId', 'segmentId', 'warehouseId', 'toDate', 'stockStatus', ...] (As On only)
     // From Date + To Date (user 2026-12-14): "Out of Stock" = ran out in that period.
     filters: ['branchId', 'segmentId', 'warehouseId', 'fromDate', 'toDate', 'stockStatus', 'productId', 'productCategory', 'brand'],
-    summaryCards: [
-      // Previous: { label: 'Out of stock', valueKey: 'outOfStockCount', ... } - outOfStockCount is the qty-0 count.
-      { label: 'Zero stock', valueKey: 'outOfStockCount', icon: 'pi pi-times-circle', tone: 'rose' },
-      { label: 'Out of stock in period', valueKey: 'outInPeriodCount', icon: 'pi pi-calendar-times', tone: 'rose' },
-      { label: 'Negative stock', valueKey: 'negativeCount', icon: 'pi pi-minus-circle', tone: 'rose' },
-      { label: 'Below min level', valueKey: 'belowMinCount', icon: 'pi pi-arrow-down', tone: 'amber' },
-      { label: 'Never stocked', valueKey: 'neverStockedCount', icon: 'pi pi-inbox', tone: 'blue' },
-      { label: 'Products checked', valueKey: 'productCount', icon: 'pi pi-list', tone: 'green' }
-    ],
+    // No summaryCards: the count cards were removed from the screen (user 2026-12-26).
     columns: cols([
       ['segment', 'Segment', 'text', false, false],
       ['productCode', 'Product Code'],
