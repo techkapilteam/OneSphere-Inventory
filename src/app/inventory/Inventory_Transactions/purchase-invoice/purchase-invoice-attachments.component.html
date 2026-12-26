@@ -3,16 +3,16 @@
 
   <div class="purchase-invoice-attachment-box" [class.is-busy]="uploadPending()" [class.is-required-missing]="requiredError()">
     <div class="purchase-invoice-attachment-toolbar">
-      <label class="purchase-invoice-file-picker" [class.is-disabled]="uploadPending()" title="Attach file">
-        <input type="file" [attr.accept]="acceptAttr" [disabled]="uploadPending()" (change)="onFileSelected($event)" />
-        <i [class]="uploadPending() ? 'pi pi-spin pi-spinner' : 'pi pi-paperclip'"></i>
-        <span>{{ uploadPending() ? 'Uploading' : 'Attach' }}</span>
+      <label class="purchase-invoice-file-picker" [class.is-disabled]="uploadPending() || compressing() || isFull()" title="PDF / JPG / PNG, 5 MB each, max 5 files">
+        <input type="file" multiple [attr.accept]="acceptAttr" [disabled]="uploadPending() || compressing() || isFull()" (change)="onFileSelected($event)" />
+        <i [class]="uploadPending() || compressing() ? 'pi pi-spin pi-spinner' : 'pi pi-paperclip'"></i>
+        <span>{{ compressing() ? 'Compressing PDF' : uploadPending() ? 'Uploading' : 'Attach' }}</span>
       </label>
 
       @if (loading()) {
         <span class="purchase-invoice-attachment-state"><i class="pi pi-spin pi-spinner"></i> Loading</span>
-      } @else if (pendingFileName()) {
-        <span class="purchase-invoice-attachment-state">Pending</span>
+      } @else if (pendingFiles().length) {
+        <span class="purchase-invoice-attachment-state">{{ pendingFiles().length }} pending</span>
       } @else {
         <span class="purchase-invoice-attachment-state">
           {{ attachments().length ? attachments().length + ' ref' + (attachments().length > 1 ? 's' : '') : 'No ref' }}
@@ -31,27 +31,17 @@
     }
 
     <div class="purchase-invoice-attachment-refs">
-      @if (pendingFileName()) {
-        <div class="purchase-invoice-attachment-ref-row purchase-invoice-attachment-ref-row--pending">
-          <span class="purchase-invoice-attachment-pending" [title]="pendingFileName()">{{ pendingFileName() }}</span>
-          <button type="button" class="erp-btn btn-white btn-icon btn-sm purchase-invoice-attachment-icon"
-            title="Clear selected file"
-            aria-label="Clear selected file"
-            (click)="clearPendingAttachment()">
-            <i class="pi pi-times"></i>
-          </button>
-        </div>
-      } @else if (!loading() && !attachments().length) {
+      @if (!pendingFiles().length && !loading() && !attachments().length) {
         <span class="purchase-invoice-attachment-empty">Attach file here, then Save Draft.</span>
       }
 
-      @for (attachment of attachments(); track attachment.id; let refIndex = $index) {
+      @for (attachment of attachments(); track attachment.id) {
         <div class="purchase-invoice-attachment-ref-row">
           <button type="button" class="purchase-invoice-attachment-ref-link"
             [title]="attachment.fileName"
             [attr.aria-label]="'Preview ' + attachment.fileName"
             (click)="preview(attachment)">
-            Ref {{ refIndex + 1 }}
+            {{ savedLabel(attachment) }}
           </button>
           <button type="button" class="erp-btn btn-white btn-icon btn-sm purchase-invoice-attachment-icon"
             title="Download"
@@ -65,6 +55,19 @@
             [attr.aria-label]="'Remove ' + attachment.fileName"
             (click)="remove(attachment)">
             <i [class]="deletingId() === attachment.id ? 'pi pi-spin pi-spinner' : 'pi pi-trash'"></i>
+          </button>
+        </div>
+      }
+
+      @for (file of pendingFiles(); track file; let i = $index) {
+        <div class="purchase-invoice-attachment-ref-row purchase-invoice-attachment-ref-row--pending">
+          <span class="purchase-invoice-attachment-pending" [title]="file.name">{{ pendingLabel(i) }}</span>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm purchase-invoice-attachment-icon"
+            title="Remove selected file"
+            [disabled]="uploadPending()"
+            [attr.aria-label]="'Remove ' + file.name"
+            (click)="removePendingFile(i)">
+            <i class="pi pi-times"></i>
           </button>
         </div>
       }

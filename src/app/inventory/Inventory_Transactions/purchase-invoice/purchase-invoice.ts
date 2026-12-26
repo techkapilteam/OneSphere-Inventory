@@ -409,6 +409,12 @@ export class InventoryPurchaseInvoiceComponent extends InventoryScreenShell impl
     if (invoiceId) this.loadExpandedPiAttachments(invoiceId);
   }
 
+  /** PI number on the form, used to label picked files (PI-0001/1, PI-0001/2). */
+  attachmentPiNumber(): string {
+    const field = this.transactionNumberField();
+    return field ? this.transactionNumberValue(field) : '';
+  }
+
   openPurchaseInvoiceAttachmentRefs(row: string[]): void {
     const invoiceId = this.purchaseInvoiceIdForRow(row);
     if (!invoiceId) return;
@@ -444,7 +450,7 @@ export class InventoryPurchaseInvoiceComponent extends InventoryScreenShell impl
       this.expandedPiAttachments.update(state => {
         const current = state[invoiceId] || [];
         const withoutDuplicate = current.filter(attachment => Number(attachment.id) !== Number(event.attachment?.id));
-        return { ...state, [invoiceId]: [event.attachment as PurchaseInvoiceAttachment, ...withoutDuplicate] };
+        return { ...state, [invoiceId]: [...withoutDuplicate, event.attachment as PurchaseInvoiceAttachment] };
       });
     } else {
       this.loadExpandedPiAttachments(invoiceId, true);
@@ -702,7 +708,7 @@ export class InventoryPurchaseInvoiceComponent extends InventoryScreenShell impl
     if (!panel) return true;
     if (panel.isBusy()) {
       this.saveMsg.set('');
-      this.saveError.set('Attachment PI Ref is still loading/uploading. Please wait and try again.');
+      this.saveError.set('Attachment PI Ref is still loading, compressing or uploading. Please wait and try again.');
       return false;
     }
     if (!panel.hasAnyAttachment()) {

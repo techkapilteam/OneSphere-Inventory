@@ -145,15 +145,7 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     // Previous: filters: ['branchId', 'segmentId', 'warehouseId', 'toDate', 'stockStatus', ...] (As On only)
     // From Date + To Date (user 2026-12-14): "Out of Stock" = ran out in that period.
     filters: ['branchId', 'segmentId', 'warehouseId', 'fromDate', 'toDate', 'stockStatus', 'productId', 'productCategory', 'brand'],
-    summaryCards: [
-      // Previous: { label: 'Out of stock', valueKey: 'outOfStockCount', ... } - outOfStockCount is the qty-0 count.
-      { label: 'Zero stock', valueKey: 'outOfStockCount', icon: 'pi pi-times-circle', tone: 'rose' },
-      { label: 'Out of stock in period', valueKey: 'outInPeriodCount', icon: 'pi pi-calendar-times', tone: 'rose' },
-      { label: 'Negative stock', valueKey: 'negativeCount', icon: 'pi pi-minus-circle', tone: 'rose' },
-      { label: 'Below min level', valueKey: 'belowMinCount', icon: 'pi pi-arrow-down', tone: 'amber' },
-      { label: 'Never stocked', valueKey: 'neverStockedCount', icon: 'pi pi-inbox', tone: 'blue' },
-      { label: 'Products checked', valueKey: 'productCount', icon: 'pi pi-list', tone: 'green' }
-    ],
+    // No summaryCards: the count cards were removed from the screen (user 2026-12-26).
     columns: cols([
       ['segment', 'Segment', 'text', false, false],
       ['productCode', 'Product Code'],
@@ -356,6 +348,8 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['piNo', 'PI No', 'text', false, false],
       // Previous: ['piDate', 'PI Date', 'date', false, false],
       ['piDate', 'Purchase Invoice Date', 'date'],
+      // Hidden by default; switched on by "Group by MSME Vendors" (setGroupBy).
+      ['dueDate', 'Due Date', 'date', false, false],
       ['totalAmount', 'Total Amount', 'currency', true],
       ['paidAmount', 'Paid', 'currency', true, false],
       ['dueAmount', 'Due Amount', 'currency', true],
@@ -554,14 +548,15 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
     groupId: 'customerSupplier',
     endpoint: 'collection-report',
     icon: 'pi pi-money-bill',
-    purpose: 'Money collected from customers in a period: every receipt, cleared cheque and JV credited to Sundry Debitors, with Cheque / Cash / JV totals.',
+    purpose: 'Money collected from customers in a period: receipts, cleared cheques, JVs and advances received. Advances adjusted against bills are shown separately and not added to the total.',
     audience: ['Accountant', 'Sales', 'Business Owner'],
     filters: ['branchId', 'fromDate', 'toDate', 'customerId'],
     summaryCards: [
       { label: 'Grand Total Cheque', valueKey: 'chequeAmount', icon: 'pi pi-credit-card', tone: 'blue' },
       { label: 'Grand Total Cash', valueKey: 'cashAmount', icon: 'pi pi-wallet', tone: 'green' },
       { label: 'Grand Total JV', valueKey: 'jvAmount', icon: 'pi pi-book', tone: 'amber' },
-      { label: 'Total Collection', valueKey: 'totalCollection', icon: 'pi pi-money-bill', tone: 'blue' }
+      { label: 'Total Collection', valueKey: 'totalCollection', icon: 'pi pi-money-bill', tone: 'blue' },
+      { label: 'Advance Adjusted (not in total)', valueKey: 'advanceAmount', icon: 'pi pi-replay', tone: 'green' }
     ],
     columns: cols([
       // Segment is auto-added to every report; hidden here, same as Dues List.
@@ -574,6 +569,7 @@ export const INVENTORY_PHASE_1_REPORTS: InventoryReportDefinition[] = [
       ['invoiceDate', 'Invoice Date', 'date'],
       ['invoiceAmount', 'Invoice Amount', 'currency'],
       ['receivedAmount', 'Received Amount', 'currency', true],
+      ['adjustedAmount', 'Advance Adjusted', 'currency', true],
       ['mode', 'CHQ / CASH']
     ])  }),
   phaseOneReport({

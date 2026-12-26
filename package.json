@@ -34,6 +34,7 @@
     "ngx-bootstrap": "^21.0.1",
     "ngx-cookie-service": "^21.0.0",
     "ngx-toastr": "^18.0.0",
+    "pdfjs-dist": "4.10.38",
     "primeicons": "^7.0.0",
     "primeng": "^21.1.6",
     "qrcode": "^1.5.4",

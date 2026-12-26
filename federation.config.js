@@ -30,6 +30,8 @@ module.exports = withNativeFederation({
     // actually dedupe them anyway. hrms-suite already skips these for the same reason.
     'jspdf',
     'jspdf-autotable',
+    // Only used here, and loaded on demand when a PDF above 5 MB is attached.
+    'pdfjs-dist',
   ],
 
   features: {

@@ -583,6 +583,10 @@ export interface VendorItem {
   contact_id?: number;
   contact_source?: string;
   status: string;
+  // MSME (from Contacts -> Supplier / Vendor MSME details), sp_get_vendors 358.
+  is_msme?: boolean;
+  msme_category?: string;
+  udyam_registration_no?: string;
 }
 
 export interface ChannelPartnerItem {
@@ -630,6 +634,10 @@ export interface ContactItem {
   is_customer?: boolean;
   is_channel_partner?: boolean;
   is_lead_by?: boolean;
+  // MSME (Contacts → Supplier / Vendor MSME details)
+  is_msme?: boolean;
+  msme_category?: string;
+  udyam_registration_no?: string;
   vendor_exists?: boolean;
   customer_exists?: boolean;
   channel_partner_exists?: boolean;
@@ -1691,7 +1699,10 @@ export class InventoryConfigService {
       contact_email: this.value(item, 'contact_email', 'contactEmail'),
       contact_id: this.value(item, 'contact_id', 'contactId'),
       contact_source: this.value(item, 'contact_source', 'contactSource'),
-      status: this.value(item, 'status', 'status', 'active')
+      status: this.value(item, 'status', 'status', 'active'),
+      is_msme: !!this.value(item, 'is_msme', 'isMsme', false),
+      msme_category: this.value(item, 'msme_category', 'msmeCategory'),
+      udyam_registration_no: this.value(item, 'udyam_registration_no', 'udyamRegistrationNo')
     };
   }
 
@@ -1743,6 +1754,9 @@ export class InventoryConfigService {
       is_customer: this.value(item, 'is_customer', 'isCustomer', false),
       is_channel_partner: this.value(item, 'is_channel_partner', 'isChannelPartner', false),
       is_lead_by: this.value(item, 'is_lead_by', 'isLeadBy', false),
+      is_msme: !!this.value(item, 'is_msme', 'isMsme', false),
+      msme_category: this.value(item, 'msme_category', 'msmeCategory'),
+      udyam_registration_no: this.value(item, 'udyam_registration_no', 'udyamRegistrationNo'),
       vendor_exists: this.value(item, 'vendor_exists', 'vendorExists', false),
       customer_exists: this.value(item, 'customer_exists', 'customerExists', false),
       channel_partner_exists: this.value(item, 'channel_partner_exists', 'channelPartnerExists', false),

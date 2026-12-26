@@ -72,12 +72,59 @@ describe('PaymentReceiptVoucherComponent — Settlement', () => {
     expect(savePayloads.length).toBe(1);
   });
 
-  it('refuses a note smaller than the invoice (the balance needs a receipt mode)', () => {
-    build(400);
+  it('part settles when the note is smaller than the invoice; only the note value is allocated', () => {
+    build(400.4);
     component.toggleSettlement();
     component.settle();
+    expect(component.saveError()).toBe('');
+    expect(savePayloads.length).toBe(1);
+    expect(savePayloads[0].modes).toEqual([]);
+    expect(savePayloads[0].allocations.map((a: any) => [a.invoiceType, a.allocatedAmount])).toEqual([['sales_invoice', 400.4], ['credit_note', 400.4]]);
+  });
+
+  it('settles the invoice in full when the note is only paise short', () => {
+    build(999.52);
+    component.toggleSettlement();
+    component.settle();
+    expect(savePayloads[0].allocations.map((a: any) => a.allocatedAmount)).toEqual([1000, 999.52]);
+  });
+
+  it('part settlement uses the note on the oldest invoice first', () => {
+    build(1200);
+    const first = component.outstandingInvoices()[0];
+    const older = { ...first, invoice_date: '2026-12-01' };
+    const newer = { ...first, invoice_id: 102, invoice_number: 'INV00002/26-27', invoice_date: '2026-12-10' };
+    component.outstandingInvoices.set([newer, older]);
+    component.toggleInvoice(newer, true);
+    component.toggleSettlement();
+    component.settle();
+    const byId = Object.fromEntries(savePayloads[0].allocations.filter((a: any) => a.invoiceType === 'sales_invoice').map((a: any) => [a.invoiceId, a.allocatedAmount]));
+    expect(byId).toEqual({ 101: 1000, 102: 200 });
+  });
+
+  it('refuses to save a note without an invoice', () => {
+    build(400);
+    component.toggleInvoice(component.outstandingInvoices()[0], false);
+    component.save();
     expect(savePayloads.length).toBe(0);
-    expect(component.saveError()).toContain('do not cover');
+    expect(component.saveError()).toContain('Tick at least one');
+  });
+
+  it('Save & Post with an invoice and a note needs no mode; the note value is settled', () => {
+    build(400);
+    component.save();
+    expect(component.saveError()).toBe('');
+    expect(savePayloads[0].modes).toEqual([]);
+    expect(savePayloads[0].allocations.map((a: any) => a.allocatedAmount)).toEqual([400, 400]);
+    expect(component.saveMsg()).toContain('settled successfully');
+  });
+
+  it('Save & Post asks for a mode when only the invoice is ticked', () => {
+    build(400);
+    component.toggleNote(component.availableNotes()[0], false);
+    component.save();
+    expect(savePayloads.length).toBe(0);
+    expect(component.saveError()).toContain('Add at least one receipt mode');
   });
 
   it('while on, only the settlement controls are shown; turning it on clears any modes', () => {
@@ -97,7 +144,7 @@ describe('PaymentReceiptVoucherComponent — Settlement', () => {
   });
 
   it('errors raise a timed toast (the X to close comes with the toast) as well as the message signal', () => {
-    build(400);
+    build(1500);
     const toast = fixture.debugElement.injector.get(MessageService);
     const add = vi.spyOn(toast, 'add');
     component.toggleSettlement();

@@ -23,10 +23,13 @@
             [placeholder]="'Type search ' + partyLabel + ' from Global Contact'">
             <ng-template ng-option-tmp let-item="item">
               <div class="inventory-contact-option">
-                <strong>{{ item.name }}</strong>
+                <!-- Previous: <strong>{{ item.name }}</strong> -->
+                <strong>{{ item.name }}@if (item.isMsme) { (MSME)}</strong>
                 <span>{{ item.type }} · {{ item.mobile }} · {{ item.email }}</span>
               </div>
             </ng-template>
+            <!-- MSME (added): selected value also shows "(MSME)" -->
+            <ng-template ng-label-tmp let-item="item">{{ item.name }}@if (item.isMsme) { (MSME)}</ng-template>
           </ng-select>
           <button type="button" class="erp-btn btn-white btn-icon" title="Add Global Contact" (click)="host.openAddMaster('Contact Person', 'partyIdentity')">
             <i class="pi pi-plus"></i>

@@ -117,7 +117,7 @@
           }
 
           <div class="inventory-report-filter inventory-report-filter--group inventory-report-filter--no-label">
-            <ng-select class="erp-ng-select inventory-ng-select inventory-report-group-select" appendTo="body" [items]="groupByOptions()" bindLabel="label" bindValue="value" [clearable]="false" [searchable]="false" [ngModel]="groupBy()" (ngModelChange)="groupBy.set($event ?? '')"></ng-select>
+            <ng-select class="erp-ng-select inventory-ng-select inventory-report-group-select" appendTo="body" [items]="groupByOptions()" bindLabel="label" bindValue="value" [clearable]="false" [searchable]="false" [ngModel]="groupBy()" (ngModelChange)="setGroupBy($event ?? '')"></ng-select>
           </div>
 
           <button type="button" class="erp-btn btn-white btn-icon btn-sm" [title]="showAdvancedFilters() ? 'Hide more filters' : 'More filters'" (click)="toggleAdvancedFilters()">

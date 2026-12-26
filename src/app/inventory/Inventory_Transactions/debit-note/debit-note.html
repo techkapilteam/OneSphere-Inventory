@@ -181,6 +181,10 @@
             </div>
           </div>
         }
+        <div class="erp-form-group span-2">
+          <label class="erp-label">Attachments</label>
+          <app-inventory-attachments #noteFiles docType="debit_note" [docId]="editingId() || 0" [docNumber]="attachmentNoteNumber()" (uploaded)="loadNoteIdsWithFiles()"></app-inventory-attachments>
+        </div>
       </div>
 
       @if (config.lineColumns?.length) {
@@ -400,6 +404,9 @@
                     <!-- Saved transactions are read-only from this grid. -->
                     <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" [disabled]="!canEditOrDeleteRow(row)" (click)="editRecordByRow(row)"><i class="pi pi-pencil"></i></button>
                     <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete" [disabled]="!canEditOrDeleteRow(row)" (click)="cancelRecordByRow(row)"><i class="pi pi-trash"></i></button>
+                    @if (noteHasFiles(row)) {
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Attachments" (click)="openNoteFiles(row)"><i class="pi pi-paperclip"></i></button>
+                    }
                   </div>
                 </td>
                 @for (col of visibleRecordColumns(); track col.index) {
@@ -457,6 +464,20 @@
       </div>
     </section>
   </div>
+
+  @if (filesNote(); as note) {
+    <div class="inventory-modal-backdrop" (click)="filesNote.set(null)">
+      <div class="inventory-modal" (click)="$event.stopPropagation()">
+        <div class="inventory-modal-header">
+          <h3>Attachments - {{ note.number }}</h3>
+          <button title="Close" type="button" class="erp-btn btn-white btn-icon btn-sm" (click)="filesNote.set(null)"><i class="pi pi-times"></i></button>
+        </div>
+        <div class="inventory-modal-body">
+          <app-inventory-attachments docType="debit_note" [docId]="note.id" [docNumber]="note.number" [readOnly]="true"></app-inventory-attachments>
+        </div>
+      </div>
+    </div>
+  }
 
   <app-inventory-quick-add-modal [host]="quickAddHost"></app-inventory-quick-add-modal>
 </div>

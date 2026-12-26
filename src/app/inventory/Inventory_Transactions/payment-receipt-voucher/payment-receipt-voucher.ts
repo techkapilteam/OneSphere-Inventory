@@ -1,5 +1,5 @@
 import { CommonModule, formatDate } from '@angular/common';
-import { Component, computed, effect, inject, signal, ViewChildren, QueryList } from '@angular/core';
+import { Component, computed, effect, inject, signal, ViewChild, ViewChildren, QueryList } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 import { NgSelectModule } from '@ng-select/ng-select';
@@ -13,6 +13,8 @@ import { AvailableNote, CustomerAdvance, OutstandingInvoice, PaymentVoucher, Pay
 import { StickyFooterOffsetService } from '../../../core/services/Common/sticky-footer-offset.service';
 import { customerReceiptConfig, vendorPaymentConfig } from '../../Inventory_Shared/inventory-screen.model';
 import { InventoryScreenShell } from '../../Inventory_Shared/inventory-screen-shell/inventory-screen-shell';
+import { InventoryTransactionsService } from '../../Inventory_Shared/inventory-transactions.service';
+import { AttachmentTarget, InventoryAttachmentsComponent } from '../../Inventory_Shared/inventory-attachments/inventory-attachments.component';
 import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
 import { PaymentModeOption, PaymentModeSelectorComponent, PaymentModeSelectorValue, defaultBankPaymentModeValue } from '../../../shared/payment-mode-selector/payment-mode-selector.component';
 
@@ -62,7 +64,7 @@ function advanceKey(a: CustomerAdvance): string {
 @Component({
   selector: 'app-payment-receipt-voucher',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, NgSelectModule, DatePickerModule, ToastModule, InventoryScreenShell, PaymentModeSelectorComponent],
+  imports: [CommonModule, FormsModule, RouterModule, NgSelectModule, DatePickerModule, ToastModule, InventoryScreenShell, PaymentModeSelectorComponent, InventoryAttachmentsComponent],
   providers: [MessageService],
   templateUrl: './payment-receipt-voucher.html',
   styleUrl: './payment-receipt-voucher.scss'
@@ -77,6 +79,31 @@ export class PaymentReceiptVoucherComponent {
   private readonly exportService = inject(InventoryExportService);
 
   @ViewChildren(PaymentModeSelectorComponent) modeSelectors!: QueryList<PaymentModeSelectorComponent>;
+
+  private readonly txService = inject(InventoryTransactionsService);
+  /** Number this voucher will get; labels the picked files (MV58/26-27/1). */
+  readonly nextVoucherNumber = signal('');
+  // Bumped after a save, when the next number has moved on.
+  private readonly voucherNumberRefresh = signal(0);
+  // Receipts are numbered separately for Cash and Bank; an advance or
+  // settlement only voucher is not posted in Accounts and has its own number.
+  private readonly voucherNumberMode = computed<'cash' | 'bank' | 'none'>(() => {
+    if (this.settlementMode()) return 'none';
+    const rows = this.modeRows();
+    const entered = rows.filter(r => r.amount > 0);
+    const used = entered.length ? entered : rows;
+    const money = used.find(r => r.details.modeKey !== ADVANCE_MODE_KEY);
+    if (money) return money.details.modeKey === 'cash' ? 'cash' : 'bank';
+    return used.length ? 'none' : 'bank';
+  });
+
+  // Files of the voucher being entered (not the saved-voucher popup's box).
+  @ViewChild('voucherFiles') private voucherFiles?: InventoryAttachmentsComponent;
+  /** Saved voucher whose files popup is open. */
+  readonly filesVoucher = signal<PaymentVoucher | null>(null);
+  /** Saved vouchers that have files; null when that could not be loaded. */
+  private readonly voucherIdsWithFiles = signal<Set<number> | null>(new Set());
+  readonly attachmentDocType = computed(() => this.mode() === 'pay' ? 'vendor_payment' as const : 'customer_receipt' as const);
 
   readonly Math = Math;
 
@@ -373,7 +400,8 @@ export class PaymentReceiptVoucherComponent {
   // the percentage and amount" requirement. Zero unless TDS is applicable
   // AND a section has actually been picked (rate otherwise unknown).
   readonly tdsAmount = computed(() =>
-    this.tdsApplicable() && this.tdsSection() && this.tdsRate() > 0
+    // A settlement pays nothing, so no TDS; it is deducted when the balance is paid.
+    !this.settlementMode() && this.tdsApplicable() && this.tdsSection() && this.tdsRate() > 0
       // Whole rupees (Previous: Math.round(this.tdsBaseAmount() * this.tdsRate() / 100 * 100) / 100)
       ? Math.round(this.tdsBaseAmount() * this.tdsRate() / 100)
       : 0
@@ -395,7 +423,7 @@ export class PaymentReceiptVoucherComponent {
   // (GST-inclusive, unlike TDS's taxableInAllocated() base — no CBDT
   // GST-exclusion circular applies to TCS the way it does to TDS).
   readonly tcsAmount = computed(() =>
-    this.tcsThresholdCrossed() && this.tcsPercentage() > 0
+    !this.settlementMode() && this.tcsThresholdCrossed() && this.tcsPercentage() > 0
       // Whole rupees (Previous: Math.round(this.referenceTotal() * this.tcsPercentage() / 100 * 100) / 100)
       // Previous: Math.round(this.referenceTotal() * this.tcsPercentage() / 100)
       // (the part paid by an advance was charged when the advance was paid)
@@ -499,7 +527,9 @@ export class PaymentReceiptVoucherComponent {
       if (s.allocated <= 0.005) { this.notifyError(`${who}tick at least one ${doc} to settle.`); return; }
       if (s.notes <= 0.005) { this.notifyError(`${who}tick the ${note} to settle with.`); return; }
       if (s.notes > s.allocated + 0.5) { this.notifyError(`${who}the ${note}s applied (${this.fmt(s.notes)}) are more than the ${doc}s (${this.fmt(s.allocated)}). Reduce the Apply Amount to ${this.fmt(s.allocated)}.`); return; }
-      if (s.reference >= 0.5) { this.notifyError(`${who}the ${note}s applied (${this.fmt(s.notes)}) do not cover the ${doc}s (${this.fmt(s.allocated)}). Raise the Apply Amount, or turn Settlement off and add a ${this.mode() === 'pay' ? 'payment' : 'receipt'} mode for the balance.`); return; }
+      // Previous: if (s.reference >= 0.5) -> error, the notes had to cover the invoices in full.
+      // Part settlement is allowed now: save() allocates only the note value (oldest
+      // invoice first) and the balance stays outstanding.
     }
     this.save();
   }
@@ -529,6 +559,17 @@ export class PaymentReceiptVoucherComponent {
     // hasServiceAllocation() (see its getter below), no separate manual
     // toggle to keep in sync.
     effect(() => { if (!this.hasServiceAllocation()) this.tdsSection.set(''); });
+    // Keep the number shown against picked files in step with the mode and date.
+    effect(onCleanup => {
+      this.voucherNumberRefresh();
+      const sub = this.txService
+        .peekVoucherNumber(this.mode() === 'pay' ? 'payment' : 'receipt', this.voucherNumberMode(), this.voucherDate())
+        .subscribe({
+          next: res => this.nextVoucherNumber.set(res.data ?? ''),
+          error: () => this.nextVoucherNumber.set('') // only a label: files show as "File 1"
+        });
+      onCleanup(() => sub.unsubscribe());
+    });
     effect(() => { if (this.settlementMode() && !this.availableNotes().length) this.settlementMode.set(false); });
 
     this.paymentsService.getTdsCodes().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -567,8 +608,26 @@ export class PaymentReceiptVoucherComponent {
     return { text: 'Not set', cls: 'badge-success' };
   }
 
+  // Several customers = one voucher each, so every voucher gets the files.
+  private uploadVoucherFiles(targets: AttachmentTarget[]): void {
+    const count = this.voucherFiles?.pending().length ?? 0;
+    if (!count) return;
+    this.voucherFiles!.uploadPendingTo(targets).subscribe(failed => {
+      if (failed) {
+        this.messageService.add({
+          severity: 'error', summary: 'File upload failed', life: 10000,
+          detail: `The voucher is saved, but ${failed} file(s) were not uploaded. Click Retry under Attachments.`
+        });
+        return;
+      }
+      this.messageService.add({ severity: 'success', summary: 'Files attached', detail: targets.map(t => t.number).join(', '), life: 4000 });
+    });
+  }
+
   setMode(mode: VoucherMode): void {
     this.mode.set(mode);
+    this.filesVoucher.set(null);
+    this.voucherIdsWithFiles.set(new Set());
     this.resetVoucherDateToToday();
     this.selectedPartyIds.set([]);
     this.partyLoadSeq++;
@@ -607,7 +666,21 @@ export class PaymentReceiptVoucherComponent {
     }
   }
 
+  hasFiles(v: PaymentVoucher): boolean { return this.voucherIdsWithFiles()?.has(Number(v.id)) ?? true; }
+
+  loadVoucherIdsWithFiles(): void {
+    const docType = this.attachmentDocType();
+    this.txService.getDocIdsWithAttachments(docType)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: res => { if (docType === this.attachmentDocType()) this.voucherIdsWithFiles.set(new Set((res.data ?? []).map(Number))); },
+        // Unknown: show the icon on every row rather than hide files that exist.
+        error: () => { if (docType === this.attachmentDocType()) this.voucherIdsWithFiles.set(null); }
+      });
+  }
+
   private loadVouchers(): void {
+    this.loadVoucherIdsWithFiles();
     this.loadingVouchers.set(true);
     this.paymentsService.getPaymentVouchers(this.mode() === 'pay' ? 'payment' : 'receipt')
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -1264,6 +1337,9 @@ export class PaymentReceiptVoucherComponent {
       // Signature row in the lower part of the page (Vendor Payment and Customer Receipt).
       // Previous: ...(isPay ? {} : { signaturesAtBottom: true }),
       signaturesAtBottom: true,
+      // Vendor Payment: signature row right below Amount in Words, same as the
+      // Accounts Payment Voucher reprint. Customer Receipt stays low on the page.
+      signaturesBelowContent: isPay,
       // Vendor Payment: empty box above (Receiver's Signature) to sign/stamp in.
       firstSignatureBoxed: isPay,
       orientation: 'portrait',
@@ -1341,6 +1417,7 @@ export class PaymentReceiptVoucherComponent {
   }
 
   save(): void {
+    if (this.voucherFiles?.compressing()) { this.notifyError('The PDF is still being compressed. Please wait and save again.'); return; }
     const parties = this.selectedParties();
     if (!parties.length) { this.notifyError('Select a ' + this.partyLabel().toLowerCase() + ' first.'); return; }
     const multi = this.isMultiParty();
@@ -1396,7 +1473,13 @@ export class PaymentReceiptVoucherComponent {
       // Previous: Customer Receipt only (this.mode() === 'receipt'); Vendor Payment too now.
       // (no mode at all is left to the "Add at least one receipt mode" check below)
       const hasMode = activeModeRows.some(r => this.rowParty(r) === party.id);
-      const shortBy = hasMode ? this.receiptShortFor(party.id, multi) : 0;
+      // Previous: const shortBy = hasMode ? this.receiptShortFor(party.id, multi) : 0;
+      // Invoice + note ticked and no mode entered = a settlement, from either button:
+      // what the notes don't cover stays due on the invoices.
+      const settling = !hasMode && (summaries.get(party.id)?.notes ?? 0) > 0;
+      const uncovered = summaries.get(party.id)?.reference ?? 0;
+      const shortBy = settling ? (uncovered >= 0.5 ? Math.round(uncovered * 100) / 100 : 0)
+        : hasMode ? this.receiptShortFor(party.id, multi) : 0;
       const allocated = this.trimAllocations(selectedInvoices, shortBy);
       const allocations = selectedInvoices
         .filter(inv => (allocated.get(inv.invoice_id) ?? 0) > 0)
@@ -1427,20 +1510,26 @@ export class PaymentReceiptVoucherComponent {
         .map(r => ({ adv: this.findAdvance(this.rowParty(r), r.details.advanceNo), amount: r.amount }))
         .filter((x): x is { adv: CustomerAdvance; amount: number } => !!x.adv)
         .map(x => ({ sourceNo: x.adv.source_no, accountId: x.adv.account_id, amount: x.amount }));
-      return { party, allocations, noteAllocations, modes, advances, reference: summaries.get(party.id)?.reference ?? 0, modeTotal: rows.reduce((s, r) => s + r.amount, 0) };
+      return { party, allocations, noteAllocations, modes, advances, settling, reference: summaries.get(party.id)?.reference ?? 0, modeTotal: rows.reduce((s, r) => s + r.amount, 0) };
     }).filter(d => d.allocations.length || d.noteAllocations.length || d.modes.length || d.advances.length);
 
     if (!drafts.length) { this.notifyError('Nothing to save — allocate an amount.'); return; }
+    // A note saved without an invoice is used up while the invoice stays due.
+    const noteOnly = drafts.find(d => d.noteAllocations.length > 0 && d.allocations.length === 0);
+    if (noteOnly) {
+      const note = this.mode() === 'pay' ? 'Debit Note' : 'Credit Note';
+      this.notifyError(`${multi ? `${this.partyName(noteOnly.party)}: ` : ''}Tick at least one ${this.docLabel()} to use this ${note}.`);
+      return;
+    }
     // Previous: const noMode = drafts.find(d => d.modes.length === 0 && d.reference > 0.005);
-    // Settlement: a paise leftover under 0.50 (e.g. invoice 76,309 vs debit note
-    // 76,308.52) is rounding — settle() already allows it, so don't ask for a mode.
-    const settling = this.settlementMode();
-    const noMode = drafts.find(d => d.modes.length === 0 && d.advances.length === 0 && (settling ? d.reference >= 0.5 : d.reference > 0.005));
+    // Previous: ... (settling ? d.reference >= 0.5 : d.reference > 0.005)
+    // Only an invoice ticked (no note): a mode is needed. Invoice + note needs none.
+    const noMode = drafts.find(d => !d.settling && d.modes.length === 0 && d.advances.length === 0);
     if (noMode) {
       this.notifyError('Add at least one ' + (this.mode() === 'pay' ? 'payment' : 'receipt') + ' mode' + (multi ? ` for ${this.partyName(noMode.party)}.` : '.'));
       return;
     }
-    if (this.mode() === 'pay' && this.tdsApplicable() && !this.tdsSection()) {
+    if (drafts.some(d => !d.settling) && this.mode() === 'pay' && this.tdsApplicable() && !this.tdsSection()) {
       this.notifyError('This payment includes a Service invoice — select the applicable TDS section.');
       return;
     }
@@ -1452,7 +1541,7 @@ export class PaymentReceiptVoucherComponent {
     this.isSaving.set(true);
     this.saveMsg.set('');
     this.saveError.set('');
-    this.postDrafts(drafts, 0, []);
+    this.postDrafts(drafts, 0, [], []);
   }
 
   // How much less this party's modes (cash / bank / advance, plus TDS on a payment)
@@ -1492,9 +1581,10 @@ export class PaymentReceiptVoucherComponent {
   // Posts the per-party vouchers one after another so voucher numbers come out
   // in order; stops at the first failure and reports what was already posted.
   private postDrafts(
-    drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; accountId?: number; amount: number }[]; modeTotal: number }[],
+    drafts: { party: VendorItem | CustomerItem; allocations: any[]; noteAllocations: any[]; modes: any[]; advances: { sourceNo: string; accountId?: number; amount: number }[]; settling: boolean; modeTotal: number }[],
     index: number,
-    posted: string[]
+    posted: string[],
+    savedVouchers: AttachmentTarget[]
   ): void {
     const draft = drafts[index];
     const party = draft.party;
@@ -1504,6 +1594,8 @@ export class PaymentReceiptVoucherComponent {
       this.saveError.set(detail);
       this.messageService.add({ severity: 'error', summary: 'Save failed', detail, life: 7000 });
       if (posted.length) {
+        this.uploadVoucherFiles(savedVouchers);
+        this.voucherNumberRefresh.update(n => n + 1);
         // Posted invoices are no longer outstanding — reload so they can't be posted twice.
         this.loadVouchers();
         this.reloadSelectedParties();
@@ -1517,10 +1609,11 @@ export class PaymentReceiptVoucherComponent {
       partyName: this.partyName(party),
       partyGstin: (party as VendorItem).gstin,
       narration: this.narration(),
-      tdsAmount: this.mode() === 'pay' ? this.tdsAmount() : 0,
-      tdsSection: this.mode() === 'pay' ? this.tdsSectionCode() : undefined,
-      tcsAmount: this.mode() === 'pay' ? this.tcsAmount() : 0,
-      tcsPercentage: this.mode() === 'pay' && this.tcsPercentage() > 0 ? this.tcsPercentage() : null,
+      // A settlement pays nothing, so no TDS / TCS on it.
+      tdsAmount: this.mode() === 'pay' && !draft.settling ? this.tdsAmount() : 0,
+      tdsSection: this.mode() === 'pay' && !draft.settling ? this.tdsSectionCode() : undefined,
+      tcsAmount: this.mode() === 'pay' && !draft.settling ? this.tcsAmount() : 0,
+      tcsPercentage: this.mode() === 'pay' && !draft.settling && this.tcsPercentage() > 0 ? this.tcsPercentage() : null,
       allocations: [...draft.allocations, ...draft.noteAllocations],
       modes: draft.modes,
       advances: draft.advances
@@ -1529,10 +1622,12 @@ export class PaymentReceiptVoucherComponent {
         if (!res.success) { fail(res.message || 'Save failed.'); return; }
         const voucherNo = res.data?.voucher_number || 'Voucher';
         posted.push(voucherNo);
-        if (index + 1 < drafts.length) { this.postDrafts(drafts, index + 1, posted); return; }
+        savedVouchers.push({ id: Number(res.data?.id) || 0, number: voucherNo });
+        if (index + 1 < drafts.length) { this.postDrafts(drafts, index + 1, posted, savedVouchers); return; }
 
         this.isSaving.set(false);
-        const settled = this.settlementMode();
+        // Previous: const settled = this.settlementMode();
+        const settled = drafts.every(d => d.settling);
         this.saveMsg.set(settled ? `${posted.join(', ')} settled successfully.` : `${posted.join(', ')} posted successfully.`);
         this.messageService.add({
           severity: 'success',
@@ -1545,6 +1640,8 @@ export class PaymentReceiptVoucherComponent {
             : `${drafts.length} receipts posted successfully: ${drafts.map((d, i) => `${posted[i]} (${this.partyName(d.party)}, ${this.fmt(d.modeTotal)})`).join(', ')}.`,
           life: 5000
         });
+        this.uploadVoucherFiles(savedVouchers);
+        this.voucherNumberRefresh.update(n => n + 1);
         this.clearAllocations();
         // Re-fetch cheque lists so the leaf just used is no longer offered.
         this.bankDetailsRequested.clear();
