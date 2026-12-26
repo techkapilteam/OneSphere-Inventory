@@ -55,13 +55,15 @@
                 <th>Last billed</th>
                 <th>From</th>
                 <th style="min-width:160px">Bill up to</th>
-                <th class="text-end">Amount (before GST)</th>
+                <th class="text-end">Before GST</th>
+                <th class="text-end">GST</th>
+                <th class="text-end">Total</th>
                 <th>State</th>
               </tr>
             </thead>
             <tbody>
               @if (loading()) {
-                <tr><td colspan="10" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...</td></tr>
+                <tr><td colspan="12" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...</td></tr>
               } @else {
                 @for (d of visibleDue(); track d.contractId) {
                   @let r = row(d);
@@ -92,8 +94,10 @@
                     </td>
                     <td class="text-end">
                       @if (r.loading) { <i class="pi pi-spin pi-spinner"></i> }
-                      @else { <strong>{{ amount(d) | number:'1.2-2' }}</strong> }
+                      @else { {{ amount(d) | number:'1.2-2' }} }
                     </td>
+                    <td class="text-end">@if (!r.loading) { {{ gst(d) | number:'1.2-2' }} }</td>
+                    <td class="text-end">@if (!r.loading) { <strong>{{ amount(d) + gst(d) | number:'1.2-2' }}</strong> }</td>
                     <td>
                       <span class="erp-badge" [ngClass]="stateClass(d.state)">{{ stateLabels[d.state] }}</span>
                       @if (d.message) { <small class="inventory-field-hint">{{ d.message }}</small> }
@@ -101,7 +105,7 @@
                   </tr>
                   @if (r.open) {
                     <tr class="pr-expand-tr">
-                      <td colspan="10">
+                      <td colspan="12">
                         <div class="pr-expand-content">
                           @if (r.loading) {
                             <span class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i> Calculating...</span>
@@ -116,7 +120,7 @@
                               <div class="inventory-duplicate-advice"><strong>Check</strong><span>{{ w }}</span></div>
                             }
                             <table class="pr-expand-items-table">
-                              <thead><tr><th>Charge item</th><th>Description</th><th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th></tr></thead>
+                              <thead><tr><th>Charge item</th><th>Description</th><th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th><th class="text-end">GST %</th><th class="text-end">GST</th><th class="text-end">Total</th></tr></thead>
                               <tbody>
                                 @for (l of p.lines; track l.lineNo) {
                                   <tr [class.lb-info]="l.infoOnly">
@@ -125,13 +129,23 @@
                                     <td class="text-end">{{ l.qty }}</td>
                                     <td class="text-end">{{ l.rate }}</td>
                                     <td class="text-end">{{ l.amount | number:'1.2-2' }}</td>
+                                    <td class="text-end">{{ l.gstRate ?? 0 }}</td>
+                                    <td class="text-end">{{ (l.taxAmount ?? 0) | number:'1.2-2' }}</td>
+                                    <td class="text-end">{{ l.amount + (l.taxAmount ?? 0) | number:'1.2-2' }}</td>
                                   </tr>
                                 } @empty {
-                                  <tr><td colspan="5" class="text-center">Nothing to bill for this period.</td></tr>
+                                  <tr><td colspan="8" class="text-center">Nothing to bill for this period.</td></tr>
                                 }
                               </tbody>
                               <tfoot>
-                                <tr><td colspan="4" class="text-end"><strong>Total before GST</strong></td><td class="text-end"><strong>{{ p.total | number:'1.2-2' }}</strong></td></tr>
+                                <tr><td colspan="7" class="text-end">Total before GST</td><td class="text-end">{{ p.total | number:'1.2-2' }}</td></tr>
+                                @if (p.gstType === 'IGST') {
+                                  <tr><td colspan="7" class="text-end">IGST (place of supply {{ p.placeOfSupply || '-' }})</td><td class="text-end">{{ p.igstAmount | number:'1.2-2' }}</td></tr>
+                                } @else {
+                                  <tr><td colspan="7" class="text-end">CGST</td><td class="text-end">{{ p.cgstAmount | number:'1.2-2' }}</td></tr>
+                                  <tr><td colspan="7" class="text-end">SGST</td><td class="text-end">{{ p.sgstAmount | number:'1.2-2' }}</td></tr>
+                                }
+                                <tr><td colspan="7" class="text-end"><strong>Invoice total</strong></td><td class="text-end"><strong>{{ p.grandTotal | number:'1.2-2' }}</strong></td></tr>
                               </tfoot>
                             </table>
                           } @else {
@@ -142,7 +156,7 @@
                     </tr>
                   }
                 } @empty {
-                  <tr><td colspan="10" class="text-center">No running contracts.</td></tr>
+                  <tr><td colspan="12" class="text-center">No running contracts.</td></tr>
                 }
               }
             </tbody>
@@ -156,8 +170,15 @@
             @if (x.ok) {
               <div class="inventory-save-msg"><span>
                 <i class="pi pi-check-circle"></i> {{ (x.contractNos || []).join(', ') }} · {{ x.customerName }}:
-                {{ x.invoiceNumber ? 'draft invoice ' + x.invoiceNumber + ' (₹' + (x.total | number:'1.2-2') + ' before GST)' : (x.message || 'billed') }}
+                @if (!x.invoiceNumber) { {{ x.message || 'billed' }} }
+                @else if (x.posted) { invoice {{ x.invoiceNumber }} <strong>posted</strong> (₹{{ x.total | number:'1.2-2' }} before GST) }
+                @else { draft invoice {{ x.invoiceNumber }} (₹{{ x.total | number:'1.2-2' }} before GST) }
               </span></div>
+              @if (x.postError) {
+                <div class="inventory-save-error"><span><i class="pi pi-exclamation-triangle"></i>
+                  {{ x.invoiceNumber }} was created but NOT posted: {{ x.postError }} It stays a draft; post it from Sales Invoice after fixing this.
+                </span></div>
+              }
             } @else {
               <div class="inventory-save-error"><span><i class="pi pi-times-circle"></i> {{ x.error }}</span></div>
             }
@@ -166,10 +187,10 @@
       }
 
       <div class="inventory-form-actions">
-        <span class="inventory-field-hint">{{ selected().length }} selected · ₹{{ selectedTotal() | number:'1.2-2' }} before GST</span>
+        <span class="inventory-field-hint">{{ selected().length }} selected · ₹{{ selectedTotal() | number:'1.2-2' }} + GST ₹{{ selectedGst() | number:'1.2-2' }} = <strong>₹{{ selectedGrand() | number:'1.2-2' }}</strong></span>
         <button type="button" class="erp-btn btn-primary" [disabled]="generating() || !selected().length" (click)="generate()">
           <i [class]="generating() ? 'pi pi-spin pi-spinner' : 'pi pi-file-export'"></i>
-          {{ generating() ? 'Creating...' : 'Create Draft Invoices' }}
+          {{ generating() ? (postDirectly() ? 'Creating and posting...' : 'Creating...') : (postDirectly() ? 'Create & Post Invoices' : 'Create Draft Invoices') }}
         </button>
       </div>
     </section>
@@ -188,7 +209,7 @@
           <thead>
             <tr>
               <th class="text-center" style="width:100px">Actions</th>
-              <th>Contract</th><th>Customer</th><th>Period</th><th class="text-end">Amount</th><th>Invoice</th><th>Bill</th>
+              <th>Contract</th><th>Customer</th><th>Period</th><th class="text-end">Before GST</th><th class="text-end">GST</th><th class="text-end">Total</th><th>Invoice</th><th>Bill</th>
             </tr>
           </thead>
           <tbody>
@@ -214,6 +235,8 @@
                 <td>{{ b.customerName }}</td>
                 <td>{{ date(b.periodFrom) }} → {{ date(b.periodTo) }}</td>
                 <td class="text-end">{{ b.totalAmount | number:'1.2-2' }}</td>
+                <td class="text-end">{{ b.taxAmount | number:'1.2-2' }}</td>
+                <td class="text-end"><strong>{{ b.invoiceTotal | number:'1.2-2' }}</strong></td>
                 <td>
                   {{ b.invoiceNumber || '-' }}
                   @if (b.invoiceStatus) { <span class="erp-badge" [ngClass]="invoiceStatusClass(b.invoiceStatus)">{{ b.invoiceStatus }}</span> }
@@ -222,23 +245,30 @@
               </tr>
               @if (openBills()[b.id]) {
                 <tr class="pr-expand-tr">
-                  <td colspan="7">
+                  <td colspan="9">
                     <div class="pr-expand-content">
                       <table class="pr-expand-items-table">
-                        <thead><tr><th>Charge item</th><th>Description</th><th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th></tr></thead>
+                        <thead><tr><th>Charge item</th><th>Description</th><th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th><th class="text-end">GST %</th><th class="text-end">GST</th><th class="text-end">Total</th></tr></thead>
                         <tbody>
                           @for (l of b.lines; track l.lineNo) {
                             <tr><td>{{ l.productName }}</td><td>{{ l.description }}</td><td class="text-end">{{ l.qty }}</td>
-                              <td class="text-end">{{ l.rate }}</td><td class="text-end">{{ l.amount | number:'1.2-2' }}</td></tr>
+                              <td class="text-end">{{ l.rate }}</td><td class="text-end">{{ l.amount | number:'1.2-2' }}</td>
+                              <td class="text-end">{{ l.gstRate ?? 0 }}</td><td class="text-end">{{ (l.taxAmount ?? 0) | number:'1.2-2' }}</td>
+                              <td class="text-end">{{ l.amount + (l.taxAmount ?? 0) | number:'1.2-2' }}</td></tr>
                           }
                         </tbody>
+                        <tfoot>
+                          <tr><td colspan="7" class="text-end">Total before GST</td><td class="text-end">{{ b.totalAmount | number:'1.2-2' }}</td></tr>
+                          <tr><td colspan="7" class="text-end">GST{{ b.placeOfSupply ? ' (place of supply ' + b.placeOfSupply + ')' : '' }}</td><td class="text-end">{{ b.taxAmount | number:'1.2-2' }}</td></tr>
+                          <tr><td colspan="7" class="text-end"><strong>Invoice total</strong></td><td class="text-end"><strong>{{ b.invoiceTotal | number:'1.2-2' }}</strong></td></tr>
+                        </tfoot>
                       </table>
                     </div>
                   </td>
                 </tr>
               }
             } @empty {
-              <tr><td colspan="7" class="text-center">No lease bills yet.</td></tr>
+              <tr><td colspan="9" class="text-center">No lease bills yet.</td></tr>
             }
           </tbody>
         </table>

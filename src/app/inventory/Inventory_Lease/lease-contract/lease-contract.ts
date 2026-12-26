@@ -11,7 +11,7 @@ import { LeaseService } from '../shared/lease.service';
 import {
   LEASE_CYCLE_OPTIONS, LEASE_MODE_OPTIONS, LEASE_STATUS_LABELS, LeasableAsset, LeasableSerial, LeaseAsset,
   LeaseBillingCycle, LeaseBillingMode, LeaseChargeItem, LeaseContract, LeaseContractListItem, LeaseContractRequest,
-  LeaseMeter, LeaseRate, LeaseSlab, LeaseStatusAction, MeterType,LeaseAmendment,LeaseAmendmentRequest,LEASE_DEPOSIT_TYPE_LABELS,LeaseDepositEntry,LeaseDepositType
+  LeaseMeter, LeaseRate, LeaseSlab, LeaseStatusAction, LeaseAmendment,LeaseAmendmentRequest,LEASE_DEPOSIT_TYPE_LABELS,LeaseDepositEntry,LeaseDepositType
 } from '../shared/lease.models';
 
 /* Lease Contracts (v2). Extends the screen shell only for the shared customer picker, the quick-add
@@ -34,7 +34,7 @@ const BLANK_HEADER = (): LcHeader => ({
 });
 
 const blankRate = (): LeaseRate => ({ effectiveFrom: null, rate: null, freeQty: 0, minCharge: 0, slabs: [] });
-const blankMeter = (): LeaseMeter => ({ meterDefId: null, chargeProductId: null, openingReading: 0, rates: [blankRate()] });
+const blankMeter = (): LeaseMeter => ({ chargeProductId: null, openingReading: 0, rates: [blankRate()] });
 const blankAsset = (): LeaseAsset => ({
   productId: null, serialUnitId: null, assetRef: null, siteSameAsCustomer: true,
   siteAddress: null, siteState: null, siteDistrict: null, siteCity: null, sitePincode: null,
@@ -118,7 +118,9 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
   // ── lookups ───────────────────────────────────────────────────────────────
   readonly lcLeasable = signal<LeasableAsset[]>([]);
   readonly lcChargeItems = signal<LeaseChargeItem[]>([]);
-  readonly lcMeterTypes = signal<MeterType[]>([]);
+  /** 359: meters = metered services; rent items = the other services. */
+  readonly lcMeteredServices = computed(() => this.lcChargeItems().filter(c => c.isMetered));
+  readonly lcRentItems = computed(() => this.lcChargeItems().filter(c => !c.isMetered));
 
   // ── form ──────────────────────────────────────────────────────────────────
   readonly lcEditing = signal<LeaseContract | null>(null);
@@ -145,14 +147,11 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
    *  (ng-select loses a pick when its list is a new array on every refresh). */
   readonly lcSerialOptionsByRow = computed(() => this.lcAssets().map((_, i) => this.lcSerialOptions(i)));
 
-  /** Meter-type options per asset row and meter (a type is used once per asset). */
-  readonly lcMeterTypeOptionsByRow = computed(() => {
-    const types = this.lcMeterTypes();
-    return this.lcAssets().map(a => a.meters.map((_, j) => {
-      const used = new Set(a.meters.filter((m, k) => k !== j).map(m => m.meterDefId));
-      return types.filter(t => !used.has(t.id));
-    }));
-  });
+  /** Metered-service options per asset row and meter (a service is one meter per machine). */
+  readonly lcMeterOptionsByRow = computed(() =>
+    this.lcAssets().map((a, i) => a.meters.map((_, j) => this.lcMeterOptions(i, j))));
+  /** Rent item options per asset row (non-metered services). */
+  readonly lcRentOptionsByRow = computed(() => this.lcAssets().map(a => this.lcRentOptions(a)));
 
   // ── saved contracts ───────────────────────────────────────────────────────
   readonly lcContracts = signal<LeaseContractListItem[]>([]);
@@ -181,9 +180,6 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     this.lcApi.getChargeItems().subscribe({
       next: res => this.lcChargeItems.set(res.data ?? []), error: err => this.lcFail(err)
     });
-    this.lcApi.getMeterTypes('active').subscribe({
-      next: res => this.lcMeterTypes.set(res.data ?? []), error: err => this.lcFail(err)
-    });
   }
 
   private lcFail(err: unknown): void { this.lcToast.error(LeaseService.errorMessage(err)); }
@@ -205,14 +201,43 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     return list;
   }
 
-  lcMeterTypeOptions(index: number, meterIndex: number): MeterType[] {
-    const used = new Set((this.lcAssets()[index]?.meters ?? []).filter((m, j) => j !== meterIndex).map(m => m.meterDefId));
-    return this.lcMeterTypes().filter(t => !used.has(t.id));
+  /** Metered services not yet used on this asset; a saved meter whose service is no longer offered stays shown. */
+  lcMeterOptions(index: number, meterIndex: number): LeaseChargeItem[] {
+    const meters = this.lcAssets()[index]?.meters ?? [];
+    const used = new Set(meters.filter((_, j) => j !== meterIndex).map(m => m.chargeProductId));
+    const list = this.lcMeteredServices().filter(c => !used.has(c.productId));
+    const cur = meters[meterIndex];
+    if (cur?.chargeProductId && !list.some(c => c.productId === cur.chargeProductId)) {
+      list.unshift({ productId: cur.chargeProductId, productName: cur.meterName || cur.chargeProductName || 'Meter',
+                     productCode: null, hsnSacCode: null, gstRate: null, isMetered: true, unitName: cur.unitName ?? null });
+    }
+    return list;
   }
 
-    /** All meter types already used on this asset? */
+  /** Rent item picker: non-metered services, plus a saved choice no longer offered. */
+  lcRentOptions(asset: LeaseAsset): LeaseChargeItem[] {
+    const list = this.lcRentItems();
+    if (asset.rentProductId && !list.some(c => c.productId === asset.rentProductId)) {
+      return [{ productId: asset.rentProductId, productName: asset.rentProductName || 'Rent item', productCode: null,
+                hsnSacCode: null, gstRate: null, isMetered: false, unitName: null }, ...list];
+    }
+    return list;
+  }
+
+  /** Another meter can be added: a metered service is still free for this machine. */
   lcCanAddMeter(index: number): boolean {
-    return (this.lcAssets()[index]?.meters.length ?? 0) < this.lcMeterTypes().length;
+    return this.lcMeterOptions(index, -1).length > 0;
+  }
+
+  /** Picking the metered service also sets the meter's name and unit (shown at once). */
+  lcPickMeterService(index: number, m: number, productId: number | null): void {
+    const svc = this.lcMeteredServices().find(c => c.productId === productId);
+    this.lcPatchMeter(index, m, {
+      chargeProductId: productId,
+      chargeProductName: svc?.productName ?? null,
+      meterName: svc?.productName ?? null,
+      unitName: svc?.unitName ?? null
+    });
   }
 
   // ── customer (shell picker) ───────────────────────────────────────────────
@@ -326,7 +351,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
 
   lcMeterSummary(asset: LeaseAsset): string {
     if (!asset.meters.length) return 'No meters';
-    return asset.meters.map(m => this.lcMeterTypes().find(t => t.id === m.meterDefId)?.meterName ?? m.meterName ?? 'Meter').join(', ');
+    return asset.meters.map(m => this.lcChargeItems().find(c => c.productId === m.chargeProductId)?.productName ?? m.meterName ?? 'Meter').join(', ');
   }
 
   // ── form actions ──────────────────────────────────────────────────────────
@@ -384,8 +409,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
       }
       if (num(a.rentAmount) <= 0 && !a.meters.length) return `${row}: give it a rent or at least one meter.`;
       for (const [j, m] of a.meters.entries()) {
-        if (!m.meterDefId) return `${row}, meter ${j + 1}: pick the meter type.`;
-        if (!m.chargeProductId) return `${row}, meter ${j + 1}: pick the charge item.`;
+        if (!m.chargeProductId) return `${row}, meter ${j + 1}: pick the metered service (e.g. B/W Copy Charges).`;
         const r = this.lcRate(m);
         if (!r.slabs.length && r.rate === null) return `${row}, meter ${j + 1}: enter the rate (or slabs).`;
         for (const [k, s] of r.slabs.entries()) {

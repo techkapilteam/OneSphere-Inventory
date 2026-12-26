@@ -30,31 +30,8 @@ export const DEFAULT_LEASE_SETTINGS: LeaseSettings = {
   challanPrefix: 'LDC'
 };
 
-// ── meter types ────────────────────────────────────────────────────────────
+// ── meters (359: a meter is a metered service of Product Master) ─────────────
 export type LeaseRecordStatus = 'active' | 'inactive';
-
-export interface MeterType {
-  id: number;
-  meterCode: string;
-  meterName: string;
-  unitName: string;
-  description: string | null;
-  status: LeaseRecordStatus;
-  /** Used by leased assets: its unit can no longer change. */
-  inUse: boolean;
-}
-
-export interface MeterTypeRequest {
-  meterName: string;
-  unitName: string;
-  /** Blank = automatic (MTR-001 ...). */
-  meterCode?: string | null;
-  description?: string | null;
-  status: LeaseRecordStatus;
-}
-
-/** Units offered in the Meter Types form (any other unit can be typed). */
-export const METER_UNIT_SUGGESTIONS = ['copies', 'pages', 'prints', 'hours', 'kWh', 'km', 'litres', 'units'];
 
 // ── contracts (phase 2) ────────────────────────────────────────────────────
 export type LeaseBillingCycle = 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
@@ -75,9 +52,10 @@ export interface LeaseRate {
 
 export interface LeaseMeter {
   id?: number;
-  meterDefId: number | null;
+  /** Service name = meter name (359). */
   meterName?: string | null;
   unitName?: string | null;
+  /** The metered service (Product Master: Service, Metered = Yes): the meter and its invoice line. */
   chargeProductId: number | null;
   chargeProductName?: string | null;
   openingReading: number | null;
@@ -284,6 +262,10 @@ export interface LeasableAsset {
 export interface LeaseChargeItem {
   productId: number; productName: string; productCode: string | null;
   hsnSacCode: string | null; gstRate: number | null;
+  /** 360: true = a metered service (meter picker); false = rent item picker. */
+  isMetered: boolean;
+  /** 360: the service's UOM = the meter's unit (e.g. Copies). */
+  unitName: string | null;
 }
 
 export const LEASE_CYCLE_OPTIONS: { value: LeaseBillingCycle; label: string }[] = [
@@ -456,7 +438,12 @@ export interface LeaseDueRow {
   cycleEnd: string;
   state: LeaseDueState;
   message: string | null;
+  /** Before GST. */
   total: number;
+  /** GST on the lines; grandTotal = total + GST. */
+  taxTotal?: number;
+  grandTotal?: number;
+  gstType?: string | null;
   warnings: string[];
   placeOfSupply: string | null;
   leaseItems: string | null;
@@ -478,6 +465,9 @@ export interface LeaseBillLine {
   days?: number | null;
   cycleDays?: number | null;
   infoOnly?: boolean | null;
+  /** The product's GST % and the line's GST (preview; and kept on billed lines). */
+  gstRate?: number | null;
+  taxAmount?: number | null;
 }
 
 export interface LeaseBillPreview {
@@ -491,7 +481,16 @@ export interface LeaseBillPreview {
   periodTo: string;
   cycleStart: string;
   cycleEnd: string;
+  /** Before GST. */
   total: number;
+  /** 'IGST' (other state) or 'CGST + SGST' (same state as the branch). */
+  gstType: string | null;
+  taxTotal: number;
+  igstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  /** total + GST = the invoice total. */
+  grandTotal: number;
   hasBillable: boolean;
   lines: LeaseBillLine[];
   warnings: string[];
@@ -516,6 +515,9 @@ export interface LeaseGenerateResult {
   invoiceId: number | null;
   invoiceNumber: string | null;
   total: number | null;
+  /** Lease Settings "post directly": posted from Lease Billing; else postError says why (left a draft). */
+  posted?: boolean;
+  postError?: string | null;
 }
 
 export interface LeaseBill {
@@ -532,6 +534,9 @@ export interface LeaseBill {
   invoiceId: number | null;
   invoiceNumber: string | null;
   invoiceStatus: string | null;
+  /** GST and total of the bill (as on its invoice). */
+  taxAmount: number;
+  invoiceTotal: number;
   createdAt: string | null;
   releasedAt: string | null;
   lines: LeaseBillLine[];
@@ -541,3 +546,109 @@ export const LEASE_DUE_STATE_LABELS: Record<LeaseDueState, string> = {
   ready: 'Ready', check: 'Ready - check', not_due: 'Not due', nothing: 'Nothing to bill', ended: 'Ended'
 };
 
+// ── convert to lease asset / back to own use (363) ─────────────────────────
+
+/** to_lease: Physical Stock / Fixed Asset -> Lease Asset; own_use: Lease Asset -> Fixed Asset; reclass: one-time, in place. */
+export type RentalConversionDirection = 'to_lease' | 'own_use' | 'reclass';
+
+export interface RentalConversionProductOption {
+  productId: number;
+  productName: string;
+  productCode: string | null;
+  typeName: string | null;
+  categoryId: number | null;
+  categoryName: string | null;
+  serialsInStock: number;
+  /** The product it converts to when that exists already (reused; its category is fixed). null = created on save. */
+  rentalProductId: number | null;
+  rentalProductName: string | null;
+  rentalCategoryId: number | null;
+  rentalCategoryName: string | null;
+}
+
+export interface RentalConversionSerialOption {
+  serialUnitId: number;
+  serialNo: string;
+  branchId: number | null;
+  warehouseId: number | null;
+}
+
+export interface RentalConversionCategoryOption {
+  categoryId: number;
+  categoryName: string;
+}
+
+export interface RentalConversionOptions {
+  products: RentalConversionProductOption[];
+  serials: RentalConversionSerialOption[];
+  categories: RentalConversionCategoryOption[];
+  direction: RentalConversionDirection;
+  /** false = no active "Lease Asset" Product Type. */
+  leaseTypeOk: boolean;
+  /** false = no active own-use Fixed Asset Product Type. */
+  ownUseTypeOk: boolean;
+}
+
+export interface RentalConversionRequest {
+  direction: 'to_lease' | 'own_use';
+  conversionDate: string | null;
+  productId: number;
+  /** Needed on the product's first conversion only. */
+  categoryId: number | null;
+  serialUnitIds: number[];
+  remarks: string | null;
+}
+
+export interface RentalConversionResult {
+  success: boolean;
+  id: number;
+  conversionNo: string | null;
+  direction: RentalConversionDirection | null;
+  rentalProductId: number | null;
+  rentalProductName: string | null;
+  qty: number;
+  totalCost: number;
+  jvNo: string | null;
+  cancelJvNo: string | null;
+  message: string | null;
+}
+
+export interface RentalConversionItem {
+  id: number;
+  lineNo: number;
+  serialUnitId: number;
+  serialNo: string;
+  unitCost: number;
+  onLease: boolean;
+}
+
+export interface RentalConversion {
+  id: number;
+  conversionNo: string;
+  conversionDate: string;
+  direction: RentalConversionDirection;
+  sourceTypeName: string | null;
+  targetTypeName: string | null;
+  branchId: number | null;
+  branchName: string | null;
+  warehouseId: number | null;
+  warehouseName: string | null;
+  sourceProductId: number;
+  sourceProductName: string | null;
+  rentalProductId: number;
+  rentalProductName: string | null;
+  faCategoryId: number | null;
+  faCategoryName: string | null;
+  qty: number;
+  totalCost: number;
+  serialNos: string | null;
+  jvNo: string | null;
+  status: 'posted' | 'cancelled';
+  canCancel: boolean;
+  remarks: string | null;
+  cancelReason: string | null;
+  cancelJvNo: string | null;
+  createdAt: string | null;
+  cancelledAt: string | null;
+  items: RentalConversionItem[];
+}

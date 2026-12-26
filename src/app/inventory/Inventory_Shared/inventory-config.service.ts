@@ -770,12 +770,11 @@ export interface ProductItem {
   bundle_composition?: ProductBundleItem[];
     // 348: GST split of a Service Bundle
   gst_split?: ProductGstSplitRow[];
+    // 359: Service billed by counter reading on a lease (the meter)
+  is_metered?: boolean;
   variant_stock_controls?: ProductVariantStockControl[];
   status: string;
-  // True once this product has moved real stock/value through a posted
-  // GRN/PI/SI/Return/Transfer/Adjustment/Production document (migration
-  // 236) -- the record is then read-only; the backend enforces the same
-  // rule on save regardless of what the UI does with this flag.
+  
   locked_for_edit?: boolean;
 }
 
@@ -1895,6 +1894,8 @@ export class InventoryConfigService {
         gst_rate: this.value(g, 'gst_rate', 'gstRate', null),
         hsn_sac_code: this.value(g, 'hsn_sac_code', 'hsnSacCode', ''),
       })),
+            // 359: Service billed by counter reading on a lease (the meter)
+      is_metered: this.value(item, 'is_metered', 'isMetered', false),
       variant_stock_controls: (item?.variant_stock_controls || item?.variantStockControls || []).map((s: any) => ({
         variant_id: this.value(s, 'variant_id', 'variantId', 0),
         variant_name: this.value(s, 'variant_name', 'variantName', ''),

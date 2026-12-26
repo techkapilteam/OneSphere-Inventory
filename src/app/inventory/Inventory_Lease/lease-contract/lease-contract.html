@@ -125,7 +125,7 @@
                                     <th style="min-width:170px">Serial / Asset No</th>
                                     <th style="min-width:200px">Installation Site</th>
                                     <th style="min-width:110px">Rent / cycle (₹)</th>
-                                    <th style="min-width:170px">Rent Item</th>
+                                    <th style="min-width:170px" title="The service billed for the rent (non-metered)">Rent Item (invoice line)</th>
                                     <th style="min-width:150px">Meters</th>
                                     <th style="width:110px">Status</th>
                                 </tr>
@@ -209,7 +209,7 @@
                                     </td>
                                     <td>
                                         <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select"
-                                            appendTo="body" [items]="lcChargeItems()" bindLabel="productName"
+                                            appendTo="body" [items]="lcRentOptionsByRow()[i]" bindLabel="productName"
                                             bindValue="productId" [searchable]="true" [clearable]="true"
                                             [disabled]="locked" [ngModel]="a.rentProductId"
                                             (ngModelChange)="lcPatchAsset(i, { rentProductId: $event })"
@@ -241,8 +241,8 @@
                                                 <thead>
                                                     <tr>
                                                         <th class="text-center" style="width:60px">Actions</th>
-                                                        <th style="width:170px">Meter Type</th>
-                                                        <th style="width:220px">Charge Item (invoice line)</th>
+                                                        <th style="width:240px" title="A Service with Metered = Yes in Product Master; it is also the invoice line">Meter (metered service)</th>
+                                                        <th style="width:90px">Unit</th>
                                                         <th style="width:120px">Opening Reading</th>
                                                         <th style="width:110px">Rate / unit</th>
                                                         <th style="width:110px">Free units / cycle</th>
@@ -266,23 +266,15 @@
                                                             <ng-select
                                                                 class="erp-ng-select inventory-ng-select inventory-grid-select"
                                                                 appendTo="body"
-                                                                [items]="lcMeterTypeOptionsByRow()[i][j]"
-                                                                bindLabel="meterName" bindValue="id" [searchable]="true"
-                                                                [clearable]="false" [disabled]="locked"
-                                                                [ngModel]="m.meterDefId"
-                                                                (ngModelChange)="lcPatchMeter(i, j, { meterDefId: $event })"
-                                                                placeholder="B/W copies ..."></ng-select>
+                                                                [items]="lcMeterOptionsByRow()[i][j]"
+                                                                bindLabel="productName" bindValue="productId" [searchable]="true"
+                                                                [clearable]="false" [disabled]="locked || !!m.id"
+                                                                [title]="m.id ? 'A saved meter keeps its service; change rates through Amend.' : ''"
+                                                                [ngModel]="m.chargeProductId"
+                                                                (ngModelChange)="lcPickMeterService(i, j, $event)"
+                                                                placeholder="B/W Copy Charges ..."></ng-select>
                                                         </td>
-                                                        <td>
-                                                            <ng-select
-                                                                class="erp-ng-select inventory-ng-select inventory-grid-select"
-                                                                appendTo="body" [items]="lcChargeItems()"
-                                                                bindLabel="productName" bindValue="productId"
-                                                                [searchable]="true" [clearable]="false"
-                                                                [disabled]="locked" [ngModel]="m.chargeProductId"
-                                                                (ngModelChange)="lcPatchMeter(i, j, { chargeProductId: $event })"
-                                                                placeholder="Black & White Copies ..."></ng-select>
-                                                        </td>
+                                                        <td><span class="inventory-grid-static-value">{{ m.unitName || '-' }}</span></td>
                                                         <td><input class="erp-input inventory-grid-input" type="number"
                                                                 min="0" [disabled]="locked" [ngModel]="m.openingReading"
                                                                 (ngModelChange)="lcPatchMeter(i, j, { openingReading: $event })" />
@@ -374,6 +366,10 @@
                                                     (click)="lcAddMeter(i)" [disabled]="!lcCanAddMeter(i)">
                                                     <i class="pi pi-plus"></i> Add meter
                                                 </button>
+                                                @if (!lcMeteredServices().length) {
+                                                <small class="inventory-field-hint">No metered services yet: in Product Master set
+                                                    <strong>Lease Metering</strong> = Yes on a Service (its UOM is the meter unit).</small>
+                                                }
                                             </div>
                                             }
                                         </div>
@@ -574,7 +570,7 @@
                                                         a.rentProductName }}</small> }</td>
                                                 <td>
                                                     @for (m of a.meters; track m.id) {
-                                                    <div><strong>{{ m.meterName }}</strong> ({{ m.chargeProductName }}):
+                                                    <div><strong>{{ m.meterName }}</strong>@if (m.chargeProductName && m.chargeProductName !== m.meterName) { ({{ m.chargeProductName }})}:
                                                         from {{ m.openingReading }} · {{ lcRateText(m) }}</div>
                                                     } @empty { - }
                                                 </td>

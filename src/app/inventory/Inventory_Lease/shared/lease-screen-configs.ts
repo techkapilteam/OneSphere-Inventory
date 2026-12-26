@@ -3,16 +3,17 @@ import { InventoryScreenConfig } from '../../Inventory_Shared/inventory-screen.m
 /* Lease & Meter Billing (v2) screen configs: the shared shell shows the guide panel from these.
    Later phases add the contract, handover / return, readings, billing and reports configs here. */
 
-export const leaseMeterTypesConfig: InventoryScreenConfig = {
-  key: 'leaseMeterTypes',
-  title: 'Meter Types',
-  subtitle: 'The counters your leased assets have (B/W copies, colour copies, running hours, kWh ...) and the company lease settings.',
+export const leaseSettingsConfig: InventoryScreenConfig = {
+  key: 'leaseSettings',
+  title: 'Lease Settings',
+  subtitle: 'Company-wide lease rules. Meters are metered services: Product Master, Service, Metered = Yes (the UOM is the meter unit).',
   kind: 'master',
-  icon: 'pi pi-gauge',
+  icon: 'pi pi-cog',
   dependsOn: [
-    { name: 'Lease & Meter Billing switched on (Optional Features)', status: 'Required' }
+    { name: 'Lease & Meter Billing switched on (Optional Features)', status: 'Required' },
+    { name: 'Metered services in Product Master (e.g. B/W Copy Charges, UOM Copies)', status: 'Required' }
   ],
-  outputImpact: 'Meter types are picked for each leased asset in Lease Contracts; settings decide part-period rent, reading verification and invoice status.',
+  outputImpact: 'Settings decide part-period rent, reading verification, invoice status (draft or posted directly) and document prefixes for every lease contract.',
   fields: []
 };
 
@@ -25,8 +26,8 @@ export const leaseContractConfig: InventoryScreenConfig = {
   dependsOn: [
     { name: 'Customer Master', status: 'Ready' },
     { name: 'Fixed Asset marked "Can Be Leased Out" (Product Master), in stock', status: 'Required' },
-    { name: 'Charge items: Service marked "Can Be a Rent / Usage Charge"', status: 'Required' },
-    { name: 'Meter Types', status: 'Required' }
+    { name: 'Rent item: a Service (Lease Rental by default)', status: 'Required' },
+    { name: 'Meters: Services with Metered = Yes in Product Master (UOM = meter unit)', status: 'Required' }
   ],
     outputImpact: 'Active contracts feed Handover / Return, Meter Readings and Lease Billing (which creates the Sales Invoice). ' +
     'A contract past its end date becomes Expired (Extend to continue); Terminate ends it early with an optional charge on the last bill; ' +
@@ -65,13 +66,30 @@ export const leaseReadingConfig: InventoryScreenConfig = {
 export const leaseBillingConfig: InventoryScreenConfig = {
   key: 'leaseBilling',
   title: 'Lease Billing',
-  subtitle: 'Each running contract with its next period: preview the rent and usage lines, then create the bills as draft Sales Invoices.',
+  subtitle: 'Each running contract with its next period: preview the rent and usage lines with GST, then create the Sales Invoices (draft, or posted directly as set in Lease Settings).',
   kind: 'transaction',
   icon: 'pi pi-receipt',
   dependsOn: [
     { name: 'Assets handed over', status: 'Required' },
     { name: 'Verified meter readings (for usage)', status: 'Required' }
   ],
-  outputImpact: 'Creates draft Sales Invoices (one per contract, or per customer). Post them in Sales Invoice; cancelling a draft releases its period and readings.',
+  outputImpact: 'Creates Sales Invoices (one per contract, or per customer): drafts to post in Sales Invoice, or posted at once when Lease Settings says so. Cancelling a draft releases its period and readings.',
+  fields: []
+};
+
+export const leaseRentalConversionConfig: InventoryScreenConfig = {
+  key: 'leaseRentalConversion',
+  title: 'Convert to Lease Asset',
+  subtitle: 'Only Lease Assets go on a lease contract. Mark a unit as a Lease Asset once (from sale stock or from your own Fixed Assets), ' +
+    'or bring a Lease Asset back to own use. Machines bought for renting can be bought directly as Lease Assets.',
+  kind: 'transaction',
+  icon: 'pi pi-sync',
+  dependsOn: [
+    { name: 'Serial-tracked unit in stock at your branch (not on a lease contract)', status: 'Required' },
+    { name: 'Product Type "Lease Asset"', status: 'Required' }
+  ],
+  outputImpact: 'One JV per document, at the unit\'s cost: To Lease Asset = Dr Lease Asset - <category> / Cr <category> - Purchase (sale stock) ' +
+    'or Cr Fixed Asset - <category> (own use). Back to own use = Dr Fixed Asset - <category> / Cr Lease Asset - <category>. ' +
+    'Sale stock never goes back to stock. Cancel reverses the JV.',
   fields: []
 };

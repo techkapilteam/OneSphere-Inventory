@@ -601,6 +601,16 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   readonly gstSplitTotal = computed(() =>
     Math.round(this.gstSplitRows().reduce((s, r) => s + (Number(r.share_pct) || 0), 0) * 10000) / 10000);
 
+    // 359: lease metering (Service products only)
+  readonly productIsMetered = signal(false);
+  /** Same rule as the database: a Service (not a Service Bundle) of a lease-charge nature. */
+  readonly meteredSwitchAllowed = computed(() => {
+    const id = this.formValues()['productNatureId'];
+    const n: any = id ? this.productNatureObjects.find(x => x.id === id) : null;
+    return !!n && n.is_service === true && n.is_bundle_parent !== true
+      && n.type_name !== 'Service Bundle' && n.is_lease_charge !== false;
+  });
+
   onGstSplitToggle(on: boolean): void {
     this.gstSplitOn.set(on);
         if (on && !this.gstSplitRows().length) {
@@ -19841,6 +19851,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
     this.bundleCompositionItems.set([]);
     this.gstSplitRows.set([]);
     this.gstSplitOn.set(false);   // 348
+    this.productIsMetered.set(false);   // 359
     this.productCodeIsAuto.set(false);
     this.skuIsAuto.set(false);
     this.entryLineRowsKey.set('productServiceMaster');
@@ -24195,6 +24206,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
         const savedBundleItems: ProductBundleItem[] = Array.isArray(record.bundle_composition) ? record.bundle_composition : [];
         this.bundleCompositionItems.set(savedBundleItems);
         this.loadGstSplitFrom(record);   // 348  (use the same variable name the line above uses for the product)
+        this.productIsMetered.set(!!(record.is_metered ?? record.isMetered));   // 359
         this.bundleCompositionRequired.set(record.product_nature_name === 'Service Bundle' || savedBundleItems.length > 0);
         const recordAllowsPurchase = record.allows_purchase ?? record.allowsPurchase;
         const recordAllowsSale = record.allows_sale ?? record.allowsSale;
@@ -25643,6 +25655,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
               }))
             : [],
         gst_split: this.gstSplitPayload(), 
+        is_metered: this.meteredSwitchAllowed() ? this.productIsMetered() : false,   // 359
         };
         
       }

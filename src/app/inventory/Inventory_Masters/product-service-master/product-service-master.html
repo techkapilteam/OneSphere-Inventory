@@ -732,6 +732,32 @@
             </div>
             <!-- ------------------------------------------------------------- -->
 
+            <!-- 359: Lease metering. Services only; outside the locked fieldset on purpose
+                 (a used product can still become a meter). Its Base UOM is the meter unit. -->
+            @if (meteredSwitchAllowed()) {
+            <div class="inventory-fieldset" id="pm-section-metered">
+              <div class="inventory-fieldset-title inventory-fieldset-title-row">
+                <span>Lease Metering</span>
+                <label class="inventory-labeled-switch yes-no" [title]="'Metered: billed on a lease by counter reading'">
+                  <input type="checkbox" [checked]="productIsMetered()" (change)="productIsMetered.set($any($event.target).checked)" />
+                  <span class="inventory-switch-track"><span class="switch-text switch-on">Yes</span><span class="switch-text switch-off">No</span></span>
+                </label>
+              </div>
+              <div class="inventory-optional-hint">
+                @if (productIsMetered()) {
+                  <strong>Metered (billed by counter reading).</strong>
+                  This service is a meter on lease contracts, counted in its Base UOM
+                  (<strong>{{ formValues()['baseUom'] || 'set the Base UOM, e.g. Copies' }}</strong>), and is the line on the lease invoice.
+                  It can still be sold normally on a Sales Invoice (e.g. walk-in copies).
+                  Once a lease contract uses it, Metered cannot be switched off and the Base UOM is locked.
+                } @else {
+                  Switch on for a service billed by counter reading on a lease (e.g. B/W Copy Charges, Colour Copy Charges).
+                  Leave off for rent and one-time charges (Lease Rental, Installation Charges).
+                }
+              </div>
+            </div>
+            }
+
             <!-- -- Fieldset 3: Brand, Variant & Valuation ------------------- -->
             <div class="inventory-fieldset" id="pm-section-brand">
               <div class="inventory-fieldset-title inventory-fieldset-title-row">

@@ -271,8 +271,15 @@ export class InventoryLeaseMovementComponent implements OnInit {
       }
       return 'Meter';
     };
-    const readingsText = (list: { lease_meter_id: number; reading_value: number }[] | null) =>
-      (list ?? []).map(r => `${escapeHtml(meterName(r.lease_meter_id))}: ${escapeHtml(r.reading_value)}`).join('<br>');
+    const readingsText = (list: { lease_meter_id: number; reading_value: number | null }[] | null) =>
+      (list ?? []).filter(r => r.reading_value !== null && r.reading_value !== undefined && (r.reading_value as unknown) !== '')
+        .map(r => `${escapeHtml(meterName(r.lease_meter_id))}: ${escapeHtml(r.reading_value)}`).join('<br>');
+    // a challan saved before 26-Dec-2026 may hold no opening values: show the contract's opening reading of each meter
+    const openingFallback = (leaseAssetId: number) => {
+      const asset = (this.contract()?.assets ?? []).find(x => x.id === leaseAssetId);
+      return (asset?.meters ?? []).filter(x => x.id)
+        .map(x => `${escapeHtml(x.meterName ?? 'Meter')}: ${escapeHtml(x.openingReading ?? 0)}`).join('<br>');
+    };
     const rows = m.items.map(i => `
       <tr>
         <td>${i.sno}</td>
@@ -280,7 +287,7 @@ export class InventoryLeaseMovementComponent implements OnInit {
         <td>${escapeHtml(i.assetRef)}</td>
         <td>${escapeHtml(i.site || 'Customer address')}</td>
         <td>${escapeHtml(i.condition)}</td>
-        <td>${readingsText(handover ? i.openingReadings : i.closingReadings) || '-'}</td>
+        <td>${(handover ? (readingsText(i.openingReadings) || openingFallback(i.leaseAssetId)) : readingsText(i.closingReadings)) || '-'}</td>
         ${handover ? '' : `<td>${i.outcome === 'under_repair' ? 'Under repair' : 'Back in stock'}</td>`}
       </tr>`).join('');
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(m.movementNo)}</title>

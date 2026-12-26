@@ -6,7 +6,8 @@ import {
   LeasableAsset, LeaseApiResponse, LeaseChargeItem, LeaseContract, LeaseContractListItem, LeaseContractRequest,
   LeaseBill, LeaseBillPreview, LeaseDueRow, LeaseGenerateRequest, LeaseGenerateResult,
   LeaseMovement, LeaseMovementRequest, LeaseReadingSheetRow, LeaseSettings, LeaseStatusAction, MeterReading,
-  MeterReadingInput, MeterType, MeterTypeRequest,LeaseRenewRequest,LeaseAmendment,LeaseAmendmentRequest,LeaseDepositRequest,LeaseDepositSummary
+  MeterReadingInput, LeaseRenewRequest,LeaseAmendment,LeaseAmendmentRequest,LeaseDepositRequest,LeaseDepositSummary,
+  RentalConversion, RentalConversionOptions, RentalConversionRequest, RentalConversionResult
 } from './lease.models';
 
 /** HTTP access to api/inventory/lease (Lease & Meter Billing v2). Later phases add their calls here. */
@@ -46,17 +47,6 @@ export class LeaseService {
 
   saveSettings(settings: Partial<LeaseSettings>): Observable<LeaseApiResponse<LeaseSettings>> {
     return this.http.put<LeaseApiResponse<LeaseSettings>>(this.url('settings'), settings, { headers: this.headers() });
-  }
-
-  // ── meter types ───────────────────────────────────────────────────────────
-  getMeterTypes(status?: 'active' | 'inactive'): Observable<LeaseApiResponse<MeterType[]>> {
-    return this.http.get<LeaseApiResponse<MeterType[]>>(this.url('meter-types'), { headers: this.headers(), params: this.params({ status }) });
-  }
-
-  saveMeterType(body: MeterTypeRequest, id?: number | null): Observable<LeaseApiResponse<MeterType>> {
-    return id
-      ? this.http.put<LeaseApiResponse<MeterType>>(this.url(`meter-types/${id}`), body, { headers: this.headers() })
-      : this.http.post<LeaseApiResponse<MeterType>>(this.url('meter-types'), body, { headers: this.headers() });
   }
 
   // ── contracts (phase 2) ───────────────────────────────────────────────────
@@ -169,5 +159,24 @@ export class LeaseService {
 
   cancelBillInvoice(id: number): Observable<LeaseApiResponse<unknown>> {
     return this.http.post<LeaseApiResponse<unknown>>(this.url(`bills/${id}/cancel-invoice`), {}, { headers: this.headers() });
+  }
+
+  // ── convert to lease asset / back to own use (363) ────────────────────────
+  /** Products that can be converted at the user's branch (for the direction), the serials of productId, and the categories. */
+  getRentalConversionOptions(direction: 'to_lease' | 'own_use', productId?: number | null): Observable<LeaseApiResponse<RentalConversionOptions>> {
+    return this.http.get<LeaseApiResponse<RentalConversionOptions>>(this.url('rental-conversions/options'),
+      { headers: this.headers(), params: this.params({ direction, productId }) });
+  }
+
+  getRentalConversions(query?: { direction?: string | null; from?: string | null; to?: string | null; status?: string | null; search?: string | null }): Observable<LeaseApiResponse<RentalConversion[]>> {
+    return this.http.get<LeaseApiResponse<RentalConversion[]>>(this.url('rental-conversions'), { headers: this.headers(), params: this.params(query) });
+  }
+
+  saveRentalConversion(body: RentalConversionRequest): Observable<LeaseApiResponse<RentalConversionResult>> {
+    return this.http.post<LeaseApiResponse<RentalConversionResult>>(this.url('rental-conversions'), body, { headers: this.headers() });
+  }
+
+  cancelRentalConversion(id: number, reason: string): Observable<LeaseApiResponse<RentalConversionResult>> {
+    return this.http.post<LeaseApiResponse<RentalConversionResult>>(this.url(`rental-conversions/${id}/cancel`), { reason }, { headers: this.headers() });
   }
 }
