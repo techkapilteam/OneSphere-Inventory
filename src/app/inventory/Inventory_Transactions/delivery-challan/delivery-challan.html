@@ -46,7 +46,41 @@
                     <i class="pi pi-eye"></i>
                   </button>
                 }
+                                @if (config.key === 'deliveryChallan') {
+                  <span style="position:relative; display:inline-flex;">
+                    <button type="button" class="erp-btn btn-white btn-icon inventory-reference-picker-btn"
+                      title="Sales Orders on this DC" (click)="dcRefInfoOpen.set(!dcRefInfoOpen())">
+                      <i class="pi pi-info-circle"></i>
+                      @if (boundReferenceLabels().length > 1) {
+                        <span style="margin-left:2px; font-size:11px;">{{ boundReferenceLabels().length }}</span>
+                      }
+                    </button>
+                    @if (dcRefInfoOpen()) {
+                      <div style="position:absolute; top:calc(100% + 6px); right:0; z-index:1000; width:300px; background:#fff;
+                                  border:1px solid #dbe4f0; border-radius:8px; box-shadow:0 6px 18px rgba(15,23,42,.12);
+                                  padding:10px 12px; font-size:12px; color:#334155; text-align:left;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                          <strong>Sales Orders on this DC</strong>
+                          <button type="button" class="inventory-alert-close" aria-label="Close" (click)="dcRefInfoOpen.set(false)">
+                            <i class="pi pi-times"></i>
+                          </button>
+                        </div>
+                        @if (boundReferenceLabels().length) {
+                          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                            @for (ref of boundReferenceLabels(); track ref) {
+                              <span class="erp-badge badge-info">{{ ref }}</span>
+                            }
+                          </div>
+                        } @else {
+                          <div style="margin-bottom:8px;">No Sales Order picked yet.</div>
+                        }
+                        <div>One Delivery Challan can carry several Sales Orders of the same customer. × on Reference removes all of them.</div>
+                      </div>
+                    }
+                  </span>
+                }
               </div>
+             
             </div>
           }
         </div>
@@ -59,6 +93,7 @@
             <div class="erp-form-group">
               <label class="erp-label">{{ numField.label }}</label>
               <input class="erp-input" type="text"
+                readonly
                 [ngModel]="transactionNumberValue(numField)"
                 (ngModelChange)="collectFormField(numField.key, $event)"
                 [placeholder]="transactionNumberPlaceholder(numField)" />
@@ -73,6 +108,7 @@
                   (ngModelChange)="collectFormField(dateField.key, $event)"
                   [ngModelOptions]="{ standalone: true }"
                   [maxDate]="maxTransactionDate"
+                  [minDate]="minTransactionDate()"
                   dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY"
                   [readonlyInput]="true" [showIcon]="false" appendTo="body"
                   styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100">
@@ -134,7 +170,7 @@
                 <div class="inventory-field-with-add">
                   <ng-select class="erp-ng-select inventory-ng-select" appendTo="body"
                     [items]="grnReceivingLocationGroups()" bindLabel="label" bindValue="label" groupBy="group"
-                    [searchable]="true" [clearable]="true"
+                    [searchable]="true" [clearable]="false" [readonly]="true"
                     [ngModel]="formFieldValue(field)"
                     (ngModelChange)="collectFormField(field.key, $event)"
                     [placeholder]="fieldTypingHint(field)">
@@ -147,7 +183,8 @@
                       @if (item.type === 'warehouse') { <span class="inventory-location-badge">WH</span> }
                     </ng-template>
                   </ng-select>
-                  @if (field.addMaster) {
+                  <!-- From Warehouse / Branch is locked to the login branch (auto-filled), so no "+" here. -->
+                  @if (field.addMaster && false) {
                     <button type="button" class="erp-btn btn-white btn-icon"
                       [title]="'Add ' + field.addMaster"
                       (click)="openFieldAddMaster(field)">
@@ -239,7 +276,10 @@
               <span>Add, edit or remove rows directly here before saving this document.</span>
             </div>
             <div class="inventory-line-title-actions">
-              <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" aria-label="Add row" (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+                <button type="button" class="erp-btn btn-white btn-icon btn-sm" aria-label="Add row"
+                [disabled]="!dcAllowsExtraLines()"
+                [title]="dcAllowsExtraLines() ? 'Add row' : 'Lines come from the Sales Order (goods): products cannot be added'"
+                (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
               <button type="button" class="erp-btn btn-white btn-icon btn-sm" [title]="isLineGridFullscreen() ? 'Exit full screen' : 'Full screen'" [attr.aria-label]="isLineGridFullscreen() ? 'Exit full screen' : 'Full screen'" (click)="toggleLineGridFullscreen()"><i [class]="isLineGridFullscreen() ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i></button>
             </div>
           </div>
@@ -263,8 +303,11 @@
                   <tr>
                     <td class="text-center">
                       <div class="inventory-row-actions">
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Add row" (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
-                        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row" (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
+                        <button type="button" class="erp-btn btn-white btn-icon btn-sm"
+                          [disabled]="!dcAllowsExtraLines()"
+                          [title]="dcAllowsExtraLines() ? 'Add row' : 'Lines come from the Sales Order (goods): products cannot be added'"
+                          (click)="addEntryLineRow()"><i class="pi pi-plus"></i></button>
+                          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove row" (click)="removeEntryLineRow(rowIndex)"><i class="pi pi-trash"></i></button>
                       </div>
                     </td>
                     @let rowView = rowViews[rowIndex];
@@ -274,13 +317,13 @@
                       @let cellApplies = lineGridColumnAppliesToRow(row, rowIndex, column, rowView);
                       <td [class]="lineGridColumnCssClass(column)" [class.inventory-hint-anchor]="cellView?.stockHint || cellView?.priceHint">
                         @if (!cellApplies) {
-                          <span class="inventory-grid-na">ï¿½ N/A ï¿½</span>
+                          <span class="inventory-grid-na"> N/A </span>
                         } @else if (lineGridCellReadonly(rowIndex, row, column)) {
-                          <span class="inventory-grid-static-value">{{ lineGridReadonlyCellText(rowIndex, row, column, cellView, rowView) || 'ï¿½' }}</span>
+                          <span class="inventory-grid-static-value">{{ lineGridReadonlyCellText(rowIndex, row, column, cellView, rowView) || '' }}</span>
                         } @else if (lineGridColumnIsAttributeValue(column)) {
                           @if (lineGridAttributeSelection(rowView, column); as attr) {
                             @if (attr.isAuto) {
-                              <span class="inventory-grid-static-value">{{ attr.value || 'ï¿½' }}</span>
+                              <span class="inventory-grid-static-value">{{ attr.value || '' }}</span>
                             } @else {
                               <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select inventory-attr-select" appendTo="body"
                                 [items]="attr.options" [searchable]="false" [clearable]="false"
@@ -289,7 +332,7 @@
                               </ng-select>
                             }
                           } @else {
-                            <span class="inventory-grid-empty-hint">ï¿½</span>
+                            <span class="inventory-grid-empty-hint"></span>
                           }
                         } @else if (lineGridColumnIsSerialPicker(column) && isSerialApplicableRow(row)) {
                           <button type="button" class="erp-btn btn-white btn-sm inventory-serial-trigger" (click)="openSerialPicker(rowIndex, row)">
@@ -336,6 +379,11 @@
                         @if (cellApplies && cellView?.stockHint; as stockHint) {
                           <small [class]="cellView?.stockHintClass">
                             <i class="pi pi-info-circle" style="font-size:9px"></i> {{ stockHint }}
+                          </small>
+                        }                        
+                        @if (lineGridColumnIsProduct(column) && dcSentEarlierHint(rowIndex); as sentHint) {
+                          <small style="display:block; margin-top:4px; font-size:11px; color:#64748b; white-space:nowrap;">
+                            <i class="pi pi-history" style="font-size:9px"></i> {{ sentHint }}
                           </small>
                         }
                         @if (cellApplies && cellView?.priceHint; as priceHint) {
@@ -484,10 +532,9 @@
               [ngModel]="gridSearchText()" (ngModelChange)="setGridSearchText($event)" />
           }
           @if (showGridToolbarExportIcons()) {
-            <button type="button" class="erp-btn btn-white btn-sm" title="Print" (click)="runGridToolbarAction('records', 'print')"><i class="pi pi-print"></i></button>
-            <button type="button" class="erp-btn btn-white btn-sm" title="Export PDF" (click)="runGridToolbarAction('records', 'pdf')"><i class="pi pi-file-pdf"></i></button>
-            <button type="button" class="erp-btn btn-white btn-sm" title="Export Excel" (click)="runGridToolbarAction('records', 'excel')"><i class="pi pi-file-excel"></i></button>
-            <button type="button" class="erp-btn btn-white btn-sm" title="Mail" (click)="runGridToolbarAction('records', 'mail')"><i class="pi pi-envelope"></i></button>
+            <button type="button" class="erp-btn btn-white btn-sm" title="Print"><i class="pi pi-print"></i></button>
+            <button type="button" class="erp-btn btn-white btn-sm" title="Export PDF"><i class="pi pi-file-pdf"></i></button>
+            <button type="button" class="erp-btn btn-white btn-sm" title="Export Excel"><i class="pi pi-file-excel"></i></button>
           }
           <span class="inventory-grid-divider"></span>
           <div class="inventory-grid-pager">
@@ -525,10 +572,14 @@
                     <button type="button" class="erp-btn btn-white btn-icon btn-sm pr-expand-btn" title="Toggle Items" (click)="toggleExpandGrn(row)">
                       <i class="pi" [class.pi-chevron-down]="isExpandedGrn(row)" [class.pi-chevron-right]="!isExpandedGrn(row)"></i>
                     </button>
+                    <!-- Previous (buttons hidden for Posted/Cancelled rows):
                     @if (canEditOrDeleteRow(row)) {
                       <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" (click)="editRecordByRow(row)"><i class="pi pi-pencil"></i></button>
                       <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete" (click)="cancelRecordByRow(row)"><i class="pi pi-trash"></i></button>
-                    }
+                    } -->
+                    <!-- Saved transactions are read-only from this grid. -->
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Edit" [disabled]="!canEditOrDeleteRow(row)" (click)="editRecordByRow(row)"><i class="pi pi-pencil"></i></button>
+                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Delete" [disabled]="!canEditOrDeleteRow(row)" (click)="cancelRecordByRow(row)"><i class="pi pi-trash"></i></button>
                   </div>
                 </td>
                 @for (col of visibleRecordColumns(); track col.index) {
@@ -560,12 +611,12 @@
                                 @for (column of dcColumns; track column.key) {
                                   <td>
                                     @if (column.key === 'product') {
-                                      <strong>{{ grnExpandedCell(item, column, i) || 'ï¿½' }}</strong>
+                                      <strong>{{ grnExpandedCell(item, column, i) || '' }}</strong>
                                       @if (grnExpandedProductSubtitle(item); as subtitle) {
                                         <br><small class="inventory-grid-subtitle">{{ subtitle }}</small>
                                       }
                                     } @else {
-                                      {{ grnExpandedCell(item, column, i) || 'ï¿½' }}
+                                      {{ grnExpandedCell(item, column, i) || '' }}
                                     }
                                   </td>
                                 }
@@ -587,7 +638,7 @@
                       @if (isDeliveryChallanCloseable(row)) {
                         <div class="grn-expand-actions">
                           <button type="button" class="erp-btn btn-white btn-sm" title="Reverse the unbilled quantity back to stock and stop further invoicing against this DC" (click)="closeDeliveryChallanRecordByRow(row)">
-                            <i class="pi pi-lock"></i> Close DC â€” Return unbilled qty to stock
+                            <i class="pi pi-lock"></i> Close DC  Return unbilled qty to stock
                           </button>
                         </div>
                       }
@@ -616,7 +667,7 @@
                 <i class="pi pi-file-plus"></i> {{ directReferenceActionLabel() }}
               </button>
             }
-            <button type="button" class="erp-btn btn-white btn-icon btn-sm" (click)="closePurchaseReferencePicker()">
+            <button title="Close" type="button" class="erp-btn btn-white btn-icon btn-sm" (click)="closePurchaseReferencePicker()">
               <i class="pi pi-times"></i>
             </button>
           </span>
@@ -644,7 +695,7 @@
                           <i class="pi" [class.pi-chevron-down]="isRefPickerExpanded(doc.id)" [class.pi-chevron-right]="!isRefPickerExpanded(doc.id)"></i>
                         </button>
                       </td>
-                      <td>{{ doc.doc_type || 'ï¿½' }}</td>
+                      <td>{{ doc.doc_type || '' }}</td>
                       <td>{{ doc.doc_number }}</td>
                       <td>{{ gridDateDisplay(doc.doc_date) }}</td>
                       <td>{{ doc.party_name }}</td>

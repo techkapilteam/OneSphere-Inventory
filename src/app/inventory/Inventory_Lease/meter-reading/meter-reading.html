@@ -1,0 +1,220 @@
+<div class="module-page inventory-page">
+    <div class="inventory-shell">
+        <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+        <section class="inventory-section">
+            <div class="inventory-transaction-header">
+                <div class="erp-form-group inventory-header-col-6">
+                    <label class="erp-label">Contract <span class="text-danger">*</span></label>
+                    <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="contractOptions()"
+                        bindLabel="label" bindValue="id" [searchable]="true" [clearable]="true" [ngModel]="contractId()"
+                        (ngModelChange)="selectContract($event)"
+                        placeholder="Search contract, customer or asset"></ng-select>
+                </div>
+                <div class="erp-form-group">
+                    <label class="erp-label">Reading Date <span class="text-danger">*</span></label>
+                    <div class="inventory-date-wrap">
+                        <p-datepicker [ngModel]="readingDate()" (ngModelChange)="readingDate.set($event)"
+                            [ngModelOptions]="{ standalone: true }" [maxDate]="today" dateFormat="dd-M-yy"
+                            placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false" appendTo="body"
+                            styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+                        <i class="pi pi-calendar inventory-date-icon"></i>
+                    </div>
+                </div>
+            </div>
+
+            @if (contractId()) {
+            <div class="inventory-line-items grn-grid-compact">
+                <div class="inventory-line-title">
+                    <div>
+                        <strong>Reading Sheet</strong>
+                        <span>Every meter of the contract's assets on lease. Fill the ones you read; empty rows are
+                            skipped.</span>
+                    </div>
+                </div>
+                <div class="tbl-wrap">
+                    <table class="erp-table compact">
+                        <thead>
+                            <tr>
+                                <th style="min-width:200px">Asset</th>
+                                <th style="min-width:120px">Meter</th>
+                                <th style="min-width:150px">Last reading</th>
+                                <th style="min-width:170px">Type</th>
+                                <th style="min-width:130px">New reading</th>
+                                <th style="min-width:100px">Usage</th>
+                                <th style="min-width:160px">Remarks</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (loading()) {
+                            <tr>
+                                <td colspan="7" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...
+                                </td>
+                            </tr>
+                            } @else {
+                            @for (r of sheet(); track r.leaseMeterId) {
+                            @let e = entry(r);
+                            <tr [class.mr-correcting]="!!e.correctingId">
+                                <td><strong>{{ r.productName }}</strong><br><small class="inventory-field-hint">{{
+                                        r.assetRef }}</small></td>
+                                <td>{{ r.meterName }}<br><small class="inventory-field-hint">{{ r.unitName }}</small>
+                                </td>
+                                <td>
+                                    @if (e.correctingId) {
+                                    <strong>{{ e.correctingPrev ?? 0 }}</strong> before the reading you are correcting
+                                    <br><small class="inventory-field-hint">correcting {{ r.lastValue }} of {{
+                                        date(r.lastDate) }}</small>
+                                    } @else if (r.lastReadingId) {
+                                    <strong>{{ r.lastValue }}</strong> on {{ date(r.lastDate) }}
+                                    <br><small class="inventory-field-hint">{{ typeLabels[r.lastType || 'normal'] }} ·
+                                        {{ r.lastStatus }}</small>
+                                    } @else {
+                                    <strong>{{ r.lastValue }}</strong>
+                                    <br><small class="inventory-field-hint">at handover {{ date(r.handoverDate)
+                                        }}</small>
+                                    }
+                                </td>
+                                <td>
+                                    <select class="erp-input" [ngModel]="e.type"
+                                        (ngModelChange)="patch(r, { type: $event })">
+                                        @for (t of typeOptions; track t.value) { <option [value]="t.value">{{ t.label }}
+                                        </option> }
+                                    </select>
+                                    @if (e.type === 'reset' || e.type === 'replacement') {
+                                    <div class="mr-counter">
+                                        <input class="erp-input" type="number" min="0" placeholder="Old counter final *"
+                                            [ngModel]="e.oldFinal" (ngModelChange)="patch(r, { oldFinal: $event })" />
+                                        <input class="erp-input" type="number" min="0" placeholder="New counter start"
+                                            [ngModel]="e.baseline" (ngModelChange)="patch(r, { baseline: $event })" />
+                                    </div>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="mr-value">
+                                        <input class="erp-input inventory-grid-input" type="number" min="0"
+                                            [placeholder]="e.type === 'usage' ? 'quantity used' : 'counter now'"
+                                            [ngModel]="e.value" (ngModelChange)="patch(r, { value: $event })" />
+                                        @if (e.correctingId) {
+                                        <button type="button" class="erp-btn btn-white btn-sm mr-cancel"
+                                            title="Cancel correction" (click)="cancelCorrection(r)">
+                                            <i class="pi pi-times"></i> Cancel
+                                        </button>
+                                        }
+                                    </div>
+                                </td>
+                                <td><strong>{{ usageText(r) }}</strong></td>
+                                <td><input class="erp-input inventory-grid-input" type="text" [ngModel]="e.remarks"
+                                        (ngModelChange)="patch(r, { remarks: $event })" /></td>
+                            </tr>
+                            } @empty {
+                            <tr>
+                                <td colspan="7" class="text-center">No assets of this contract are on lease, so there is
+                                    nothing to read.</td>
+                            </tr>
+                            }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="inventory-form-actions">
+                <span class="inventory-field-hint">{{ filledCount() }} filled{{ correcting() ? ' · correcting a saved
+                    reading' : '' }}</span>
+                <button type="button" class="erp-btn btn-white" (click)="clearEntries()"><i class="pi pi-times"></i>
+                    Clear</button>
+                <button type="button" class="erp-btn btn-primary" [disabled]="saving() || !filledCount()"
+                    (click)="save()">
+                    <i [class]="saving() ? 'pi pi-spin pi-spinner' : 'pi pi-save'"></i> {{ saving() ? 'Saving...' :
+                    'Save Readings' }}
+                </button>
+            </div>
+            } @else {
+            <p class="inventory-field-hint">Pick a contract to read its meters.</p>
+            }
+        </section>
+
+        @if (contractId()) {
+        <section class="inventory-section">
+            <div class="inventory-section-title">
+                <div>
+                    <h3>Reading History</h3>
+                    <p>The latest unbilled reading of a meter can be corrected or voided. Draft readings are billed only
+                        after verification.</p>
+                </div>
+            </div>
+            <div class="erp-table-toolbar tbl-toolbar-flush">
+                <span class="inventory-grid-range">{{ history().length }} reading(s)</span>
+                <div class="grid-export-actions">
+                    @if (draftIds().length) {
+                    <button type="button" class="erp-btn btn-white btn-sm" (click)="verify(draftIds())">
+                        <i class="pi pi-check-circle"></i> Verify all drafts ({{ draftIds().length }})
+                    </button>
+                    }
+                    <select class="inventory-grid-page-size" [ngModel]="statusFilter()"
+                        (ngModelChange)="statusFilter.set($event); loadHistory()">
+                        <option value="">All</option>
+                        <option value="draft">Draft</option>
+                        <option value="verified">Verified</option>
+                        <option value="billed">Billed</option>
+                        <option value="void">Void</option>
+                    </select>
+                </div>
+            </div>
+            <div class="tbl-wrap">
+                <table class="erp-table compact">
+                    <thead>
+                        <tr>
+                            <th class="text-center" style="width:120px">Actions</th>
+                            <th>Date</th>
+                            <th>Asset</th>
+                            <th>Meter</th>
+                            <th class="text-end">Previous</th>
+                            <th class="text-end">Reading</th>
+                            <th class="text-end">Usage</th>
+                            <th>Type</th>
+                            <th>Status</th>
+                            <th>Remarks</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (h of history(); track h.id) {
+                        <tr [class.mr-void]="h.status === 'void'">
+                            <td class="text-center">
+                                <div class="inventory-row-actions">
+                                    @if (h.status === 'draft') {
+                                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Verify"
+                                        (click)="verify([h.id])"><i class="pi pi-check-circle"></i></button>
+                                    }
+                                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Correct"
+                                        [disabled]="!canChange(h)" (click)="correct(h)"><i
+                                            class="pi pi-pencil"></i></button>
+                                    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Void"
+                                        [disabled]="!canChange(h)" (click)="voidReading(h)"><i
+                                            class="pi pi-ban"></i></button>
+                                </div>
+                            </td>
+                            <td>{{ date(h.readingDate) }}</td>
+                            <td>{{ h.productName }}<br><small class="inventory-field-hint">{{ h.assetRef }}</small></td>
+                            <td>{{ h.meterName }}</td>
+                            <td class="text-end">{{ h.readingType === 'reset' || h.readingType === 'replacement'
+                                ? h.previousValue + ' → ' + h.oldMeterFinal + ' | ' + h.baselineValue : (h.previousValue
+                                ?? '-') }}</td>
+                            <td class="text-end">{{ h.readingValue }}</td>
+                            <td class="text-end"><strong>{{ h.usageQty }}</strong></td>
+                            <td>{{ typeLabels[h.readingType] }}</td>
+                            <td><span class="erp-badge" [ngClass]="statusClass(h.status)">{{ h.status }}</span></td>
+                            <td>{{ h.remarks || '' }}</td>
+                        </tr>
+                        } @empty {
+                        <tr>
+                            <td colspan="10" class="text-center">No readings yet.</td>
+                        </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        }
+    </div>
+</div>

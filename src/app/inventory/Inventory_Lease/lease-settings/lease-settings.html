@@ -1,0 +1,114 @@
+<div class="module-page inventory-page">
+  <div class="inventory-shell">
+    <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+    <!-- Company lease settings -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>Lease Settings</h3>
+          <p>Company-wide rules for every lease contract.</p>
+        </div>
+      </div>
+
+      <div class="inventory-form-grid inventory-config-grid">
+        <div class="erp-form-group">
+          <label class="erp-label">Rent for part periods</label>
+          <select class="erp-input" [ngModel]="settings().prorataMode" (ngModelChange)="setSetting('prorataMode', $event)">
+            <option value="days">Pro-rata by days</option>
+            <option value="full">Whole cycle for any part</option>
+          </select>
+          <small class="inventory-field-hint">Applies when an asset is handed over or returned in the middle of a cycle.</small>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Lease invoices are created as</label>
+          <select class="erp-input" [ngModel]="settings().invoiceStatus" (ngModelChange)="setSetting('invoiceStatus', $event)">
+            <option value="draft">Draft (review, then post in Sales Invoice)</option>
+            <option value="posted">Posted directly</option>
+          </select>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Verify readings when saved</label>
+          <label class="inventory-labeled-switch yes-no">
+            <input type="checkbox" [checked]="settings().verifyOnSave" (change)="setSetting('verifyOnSave', $any($event.target).checked)" />
+            <span class="inventory-switch-track">
+              <span class="switch-text switch-on">Yes</span>
+              <span class="switch-text switch-off">No</span>
+            </span>
+          </label>
+          <small class="inventory-field-hint">No: a second person verifies readings before they can be billed.</small>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Bill assets still out after the contract ends</label>
+          <label class="inventory-labeled-switch yes-no">
+            <input type="checkbox" [checked]="settings().billAfterExpiry" (change)="setSetting('billAfterExpiry', $any($event.target).checked)" />
+            <span class="inventory-switch-track">
+              <span class="switch-text switch-on">Yes</span>
+              <span class="switch-text switch-off">No</span>
+            </span>
+          </label>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Contract number prefix</label>
+          <input class="erp-input" type="text" maxlength="10" [ngModel]="settings().contractPrefix" (ngModelChange)="setSetting('contractPrefix', $event)" />
+          <small class="inventory-field-hint">e.g. {{ settings().contractPrefix || 'LC' }}-26-00001</small>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Delivery challan prefix</label>
+          <input class="erp-input" type="text" maxlength="10" [ngModel]="settings().challanPrefix" (ngModelChange)="setSetting('challanPrefix', $event)" />
+          <small class="inventory-field-hint">e.g. {{ settings().challanPrefix || 'LDC' }}-26-00001</small>
+        </div>
+      </div>
+
+      <div class="inventory-form-actions">
+        <button type="button" class="erp-btn btn-white" (click)="loadSettings()"><i class="pi pi-refresh"></i> Reload</button>
+        <button type="button" class="erp-btn btn-primary" [disabled]="settingsSaving()" (click)="saveSettings()">
+          <i [class]="settingsSaving() ? 'pi pi-spin pi-spinner' : 'pi pi-save'"></i> {{ settingsSaving() ? 'Saving...' : 'Save Settings' }}
+        </button>
+      </div>
+    </section>
+    <!-- 359: meters are metered services (read-only list) -->
+    <section class="inventory-section">
+      <div class="inventory-section-title">
+        <div>
+          <h3>Meters (metered services)</h3>
+          <p>
+            A meter is a <strong>Service</strong> product with <strong>Metered = Yes</strong> in Product Master;
+            its <strong>Base UOM</strong> is the meter unit (Copies, Hours, kWh ...). The same service is the line on the lease invoice.
+          </p>
+        </div>
+        <button type="button" class="erp-btn btn-white btn-sm" (click)="loadChargeItems()"><i class="pi pi-refresh"></i> Reload</button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="erp-table compact">
+          <thead>
+            <tr><th>Metered service (meter)</th><th>Code</th><th>Unit</th><th>SAC</th><th>GST %</th></tr>
+          </thead>
+          <tbody>
+            @if (chargeItemsLoading()) {
+              <tr><td colspan="5" class="text-center"><i class="pi pi-spin pi-spinner"></i> Loading...</td></tr>
+            } @else {
+              @for (c of meteredServices(); track c.productId) {
+                <tr>
+                  <td><strong>{{ c.productName }}</strong></td>
+                  <td>{{ c.productCode || '-' }}</td>
+                  <td>{{ c.unitName || '-' }}</td>
+                  <td>{{ c.hsnSacCode || '-' }}</td>
+                  <td>{{ c.gstRate ?? '-' }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="text-center">No metered services yet. In Product Master open a Service (e.g. B/W Copy Charges, UOM Copies) and set <strong>Metered</strong> to Yes.</td></tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (rentServices().length) {
+        <small class="inventory-field-hint">
+          Rent items (non-metered services): {{ rentServices().length }}, e.g. {{ rentServices()[0].productName }}.
+          A contract's rent uses "Lease Rental" unless another rent item is picked.
+        </small>
+      }
+    </section>
+  </div>
+</div>

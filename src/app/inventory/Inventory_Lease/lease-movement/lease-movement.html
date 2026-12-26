@@ -1,0 +1,184 @@
+<div class="module-page inventory-page">
+  <div class="inventory-shell">
+    <app-inventory-screen-shell [config]="config"></app-inventory-screen-shell>
+
+    <section class="inventory-section">
+      <!-- Contract + document header -->
+      <div class="inventory-transaction-header">
+        <div class="erp-form-group inventory-header-col-6">
+          <label class="erp-label">Contract <span class="text-danger">*</span></label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="contractOptions()" bindLabel="label" bindValue="id"
+            [searchable]="true" [clearable]="true" [ngModel]="contractId()" (ngModelChange)="selectContract($event)"
+            placeholder="Search contract, customer or asset"></ng-select>
+          @if (contract(); as c) {
+            <small class="inventory-field-hint">
+              <i class="pi pi-user"></i> {{ c.customerName }} · Branch {{ c.branchName || '-' }} ·
+              {{ statusLabels[c.status] }} · {{ date(c.startDate) }} → {{ c.endDate ? date(c.endDate) : 'open' }}
+            </small>
+          }
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Date <span class="text-danger">*</span></label>
+          <div class="inventory-date-wrap">
+            <p-datepicker [ngModel]="movementDate()" (ngModelChange)="movementDate.set($event)" [ngModelOptions]="{ standalone: true }"
+              [minDate]="minDate()" [maxDate]="today" dateFormat="dd-M-yy" placeholder="DD-MMM-YYYY" [readonlyInput]="true" [showIcon]="false"
+              appendTo="body" styleClass="w-100" inputStyleClass="erp-input inventory-date-input w-100"></p-datepicker>
+            <i class="pi pi-calendar inventory-date-icon"></i>
+          </div>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Transport</label>
+          <ng-select class="erp-ng-select inventory-ng-select" appendTo="body" [items]="transportOptions" [searchable]="false" [clearable]="true"
+            [ngModel]="transportMode()" (ngModelChange)="transportMode.set($event)" placeholder="Mode"></ng-select>
+        </div>
+        <div class="erp-form-group">
+          <label class="erp-label">Vehicle No</label>
+          <input class="erp-input" type="text" maxlength="30" [ngModel]="vehicleNo()" (ngModelChange)="vehicleNo.set($event)" placeholder="TS09AB1234" />
+        </div>
+        <div class="erp-form-group" style="grid-column: 1 / -1">
+          <label class="erp-label">Remarks</label>
+          <input class="erp-input" type="text" [ngModel]="remarks()" (ngModelChange)="remarks.set($event)" />
+        </div>
+      </div>
+
+      @if (contract(); as c) {
+        <!-- Handover / Return switch -->
+        <div class="lm-mode">
+          <button type="button" class="erp-btn btn-sm" [class.btn-primary]="mode() === 'handover'" [class.btn-white]="mode() !== 'handover'"
+            (click)="setMode('handover')"><i class="pi pi-sign-out"></i> Hand over ({{ handoverAssets().length }})</button>
+          <button type="button" class="erp-btn btn-sm" [class.btn-primary]="mode() === 'return'" [class.btn-white]="mode() !== 'return'"
+            (click)="setMode('return')"><i class="pi pi-sign-in"></i> Take back ({{ returnAssets().length }})</button>
+          <span class="inventory-field-hint">
+            @if (mode() === 'handover') { Ticked assets leave stock and go on lease; a Lease Delivery Challan is printed. }
+            @else { Ticked assets come back with their closing meter readings; choose whether each is back in stock or under repair. }
+          </span>
+        </div>
+
+        <div class="inventory-line-items grn-grid-compact">
+          <div class="tbl-wrap">
+            <table class="erp-table compact">
+              <thead>
+                <tr>
+                  <th class="text-center" style="width:50px">
+                    <input type="checkbox" title="Select all" [checked]="selectedCount() > 0 && selectedCount() === modeAssets().length"
+                      (change)="selectAll($any($event.target).checked)" />
+                  </th>
+                  <th style="min-width:200px">Asset</th>
+                  <th style="min-width:180px">Serial / Asset No</th>
+                  <th style="min-width:160px">Installation Site</th>
+                  @if (mode() === 'return') { <th style="min-width:120px">Handed over</th> }
+                  <th style="min-width:240px">{{ mode() === 'handover' ? 'Meter at handover (optional)' : 'Closing meter reading *' }}</th>
+                  <th style="min-width:160px">Condition</th>
+                  @if (mode() === 'return') { <th style="min-width:150px">Back as</th> }
+                  <th style="width:110px">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (a of modeAssets(); track a.id) {
+                  @let r = row(a);
+                  <tr [class.lm-selected]="r.selected">
+                    <td class="text-center">
+                      <input type="checkbox" [checked]="r.selected" (change)="patchRow(a, { selected: $any($event.target).checked })" />
+                    </td>
+                    <td><strong>{{ a.productName }}</strong><br><small class="inventory-field-hint">{{ a.productCode }}</small></td>
+                    <td>
+                      @if (mode() === 'handover' && isSerialTracked(a)) {
+                        <ng-select class="erp-ng-select inventory-ng-select inventory-grid-select" appendTo="body"
+                          [items]="serialOptionsByAsset()[a.id!] || []" bindLabel="serialNo" bindValue="serialUnitId"
+                          [searchable]="true" [clearable]="true" [ngModel]="r.serialUnitId"
+                          (ngModelChange)="patchRow(a, { serialUnitId: $event, selected: $event ? true : r.selected })"
+                          placeholder="Pick serial"></ng-select>
+                      } @else if (mode() === 'handover') {
+                        <input class="erp-input inventory-grid-input" type="text" placeholder="Asset number" [ngModel]="r.assetRef"
+                          (ngModelChange)="patchRow(a, { assetRef: $event })" />
+                      } @else {
+                        <span class="inventory-grid-static-value">{{ a.serialNo || a.assetRef }}</span>
+                      }
+                    </td>
+                    <td>{{ a.siteSameAsCustomer ? "Customer's address" : [a.siteAddress, a.siteCity, a.siteState].join(', ') }}</td>
+                    @if (mode() === 'return') { <td>{{ date(a.handoverDate) }}</td> }
+                    <td>
+                      @for (m of a.meters; track m.id) {
+                        <div class="lm-reading">
+                          <span>{{ m.meterName }}</span>
+                          <input class="erp-input inventory-grid-input" type="number" min="0"
+                            [placeholder]="mode() === 'handover' ? (m.openingReading ?? 0) + '' : 'last ' + (m.lastReading ?? 0)"
+                            [ngModel]="r.readings[m.id!]" (ngModelChange)="setReading(a, m.id!, $event)" />
+                          @if (mode() === 'return') { <small class="inventory-field-hint">last {{ m.lastReading ?? 0 }}</small> }
+                        </div>
+                      } @empty { <span class="inventory-field-hint">No meters</span> }
+                    </td>
+                    <td><input class="erp-input inventory-grid-input" type="text" [placeholder]="mode() === 'handover' ? 'e.g. new, toner full' : 'e.g. working, scratches'"
+                      [ngModel]="r.condition" (ngModelChange)="patchRow(a, { condition: $event })" /></td>
+                    @if (mode() === 'return') {
+                      <td>
+                        <select class="erp-input" [ngModel]="r.outcome" (ngModelChange)="patchRow(a, { outcome: $event })">
+                          <option value="in_stock">Back in stock</option>
+                          <option value="under_repair">Under repair</option>
+                        </select>
+                      </td>
+                    }
+                    <td><span class="erp-badge" [ngClass]="statusClass(a.status)">{{ statusLabels[a.status || 'planned'] }}</span></td>
+                  </tr>
+                } @empty {
+                  <tr><td [attr.colspan]="mode() === 'return' ? 9 : 7" class="text-center">
+                    {{ mode() === 'handover' ? 'No assets waiting to be handed over on this contract.' : 'No assets of this contract are on lease.' }}
+                  </td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="inventory-form-actions">
+          <span class="inventory-field-hint">{{ selectedCount() }} selected</span>
+          <button type="button" class="erp-btn btn-primary" [disabled]="saving() || !selectedCount()" (click)="post()">
+            <i [class]="saving() ? 'pi pi-spin pi-spinner' : (mode() === 'handover' ? 'pi pi-sign-out' : 'pi pi-sign-in')"></i>
+            {{ saving() ? 'Posting...' : (mode() === 'handover' ? 'Post Handover & Print Challan' : 'Post Return') }}
+          </button>
+        </div>
+      } @else if (loading()) {
+        <p class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i> Loading the contract...</p>
+      } @else {
+        <p class="inventory-field-hint">Pick an active contract to hand over its assets or take them back.</p>
+      }
+    </section>
+
+    <!-- Challans / return notes of the contract -->
+    @if (contract()) {
+      <section class="inventory-section">
+        <div class="inventory-section-title">
+          <div><h3>Challans & Return Notes</h3><p>Print again, or cancel the latest one if it was entered by mistake.</p></div>
+        </div>
+        <div class="tbl-wrap">
+          <table class="erp-table compact">
+            <thead>
+              <tr><th class="text-center" style="width:110px">Actions</th><th>No</th><th>Date</th><th>Type</th><th>Assets</th><th>Vehicle</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              @for (m of movements(); track m.id) {
+                <tr [class.lm-cancelled]="m.status === 'cancelled'">
+                  <td class="text-center">
+                    <div class="inventory-row-actions">
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Print" (click)="print(m)"><i class="pi pi-print"></i></button>
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Cancel" [disabled]="m.status === 'cancelled'"
+                        (click)="cancelMovement(m)"><i class="pi pi-ban"></i></button>
+                    </div>
+                  </td>
+                  <td><strong>{{ m.movementNo }}</strong></td>
+                  <td>{{ date(m.movementDate) }}</td>
+                  <td>{{ m.movementType === 'handover' ? 'Handover (challan)' : 'Return note' }}</td>
+                  <td>{{ itemsText(m) }}</td>
+                  <td>{{ m.vehicleNo || '-' }}</td>
+                  <td><span class="erp-badge" [ngClass]="statusClass(m.status)">{{ m.status === 'cancelled' ? 'Cancelled' : 'Posted' }}</span></td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7" class="text-center">No handover or return yet for this contract.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  </div>
+</div>
