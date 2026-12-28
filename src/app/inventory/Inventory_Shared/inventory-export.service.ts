@@ -142,6 +142,10 @@ export interface InventoryExportDocument {
   trailingTables?: InventoryExportTable[];
     /** PDF only: one line printed under the Bank Details / signatory box (Sales Invoice). */
   footNote?: string;
+  /** 364: company signature / stamp (data URL), printed side by side above
+   *  "Authorised Signatory" in the Bank Details box (Sales Invoice). */
+  signatureImage?: string;
+  stampImage?: string;
 }
 
 /** A plain ruled table under the main grid (see trailingTables). */
@@ -1477,7 +1481,7 @@ export class InventoryExportService {
         y += 2 * s;
       }
       if (terms.length) y = this.drawPdfTerms(doc, terms, y) + 2;
-      if (document.bankDetails) this.drawPdfBankBox(doc, document.bankDetails, y, document.footNote);
+      if (document.bankDetails) this.drawPdfBankBox(doc, document.bankDetails, y, document.footNote, document.signatureImage, document.stampImage);
     }
 
     const signatures = joined ? [] : (document.signatures || []);
@@ -1733,7 +1737,8 @@ export class InventoryExportService {
   // Boxed footer as on the earlier sale invoice report: Bank Details on the
   // left, a blank middle column, and "Certified …" / "For <Company>" /
   // Authorised Signatory on the right.
-  private drawPdfBankBox(doc: jsPDF, bankDetails: Array<[string, string]>, y: number,footNote?: string): void {
+  private drawPdfBankBox(doc: jsPDF, bankDetails: Array<[string, string]>, y: number, footNote?: string,
+                         signatureImage?: string, stampImage?: string): void {
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     const width = pageWidth - L_MARGIN - R_MARGIN;
@@ -1765,6 +1770,8 @@ export class InventoryExportService {
       ['', 'Authorised Signatory']
     ];
     const lastRow = body.length - 1;
+    // 364: room above "Authorised Signatory" for the company signature / stamp
+    const images = [signatureImage, stampImage].filter((img): img is string => !!img && img.startsWith('data:image'));
     // Where the table really starts: if it still moves to a new page, the
     // outline must be drawn there, not at the y it was given.
     let boxTop = y;
@@ -1789,7 +1796,8 @@ export class InventoryExportService {
         if (data.row.index === 0 && data.column.index === 1) data.cell.styles.fontSize = 8 * s;
         if (data.row.index === 1 && data.column.index === 1) data.cell.styles.fontSize = 11 * s;
         if (data.row.index === lastRow) {
-          data.cell.styles.minCellHeight = 14 * s;
+          // Previous: 14 * s — taller when the signature / stamp print above the caption.
+          data.cell.styles.minCellHeight = (images.length ? 30 : 14) * s;
           data.cell.styles.valign = 'bottom';
           if (data.column.index === 1) {
             data.cell.styles.halign = 'center';
@@ -1806,6 +1814,10 @@ export class InventoryExportService {
         if (data.row.index === 0 && data.column.index === 1) doc.line(x, cellY + height, x + cellWidth, cellY + height);
         // Previous: rule at height - 7.
         if (data.row.index === lastRow && data.column.index === 1) doc.line(x, cellY + height - 7 * s, x + cellWidth, cellY + height - 7 * s);
+        // 364: signature and stamp side by side, centred above "Authorised Signatory"
+        if (data.row.index === lastRow && data.column.index === 1 && images.length) {
+          this.drawPdfSignatureImages(doc, images, x, cellY + 1, cellWidth, height - 7 * s - 2);
+        }
       }
     });
     const end = (doc as any).lastAutoTable.finalY;
@@ -1825,6 +1837,37 @@ export class InventoryExportService {
       doc.text(footNote, pageWidth / 2, noteY, { align: 'center' });
       doc.setFont('helvetica', 'normal');
     }
+  }
+
+  // 364: draws the given images (signature, stamp) side by side inside the box
+  // x..x+width, top..top+height, each fitted to the height and centred as a group.
+  // An image that cannot be read is skipped; it never blocks the PDF.
+  private drawPdfSignatureImages(doc: jsPDF, images: string[], x: number, top: number, width: number, height: number): void {
+    const gap = 8;
+    const sized = images.map(img => {
+      try {
+        const p = doc.getImageProperties(img);
+        const ratio = p.width && p.height ? p.width / p.height : 1;
+        let h = height;
+        let w = h * ratio;
+        const maxW = (width - gap * (images.length + 1)) / images.length;
+        if (w > maxW) { w = maxW; h = w / ratio; }
+        return { img, w, h };
+      } catch {
+        return null;
+      }
+    }).filter((v): v is { img: string; w: number; h: number } => !!v);
+    if (!sized.length) return;
+    const total = sized.reduce((sum, v) => sum + v.w, 0) + gap * (sized.length - 1);
+    let cx = x + (width - total) / 2;
+    sized.forEach(v => {
+      try {
+        doc.addImage(v.img, this.imageFormat(v.img), cx, top + (height - v.h) / 2, v.w, v.h);
+      } catch {
+        // an unreadable image must not block the PDF
+      }
+      cx += v.w + gap;
+    });
   }
 
     // Point 7: one bordered block joined directly under the items table:

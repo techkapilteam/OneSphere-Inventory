@@ -86,7 +86,8 @@ export const leaseRentalConversionConfig: InventoryScreenConfig = {
   icon: 'pi pi-sync',
   dependsOn: [
     { name: 'Serial-tracked unit in stock at your branch (not on a lease contract)', status: 'Required' },
-    { name: 'Product Type "Lease Asset"', status: 'Required' }
+    { name: 'Product Type "Lease Asset"', status: 'Required' },
+    { name: 'Naming: if the same model is also traded, the Lease Asset product is "<name> (Lease)" (this screen names new ones so)', status: 'Required' }
   ],
   outputImpact: 'One JV per document, at the unit\'s cost: To Lease Asset = Dr Lease Asset - <category> / Cr <category> - Purchase (sale stock) ' +
     'or Cr Fixed Asset - <category> (own use). Back to own use = Dr Fixed Asset - <category> / Cr Lease Asset - <category>. ' +
