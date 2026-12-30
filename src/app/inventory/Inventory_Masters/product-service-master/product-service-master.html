@@ -499,11 +499,14 @@
                 <div class="erp-form-group">
                   <label class="erp-label">Product / Service Name <span class="text-danger">*</span></label>
                   <div class="erp-exist-wrap" style="width:100%">
-                    <input class="erp-input" type="text" autocomplete="off"
+                  <input class="erp-input" type="text" autocomplete="off"
                       [ngModel]="productName()"
-                      (ngModelChange)="onProductNameChange($event); genericNameValue.set($event)"
+                      (ngModelChange)="onProductNameChange($event); genericNameValue.set($event); existPanelOpen.set(true)"
+                      (focus)="existPanelOpen.set(true)"
+                      (blur)="closeExistPanelSoon()"
+                      (keydown.escape)="existPanelOpen.set(false)"
                       placeholder="Enter product or service name" />
-                    @if (existingRowMatches().length) {
+                      @if (existPanelOpen() && existingRowMatches().length) {
                       <div class="erp-exist-panel">
                         @for (row of existingRowMatches(); track $index) {
                           <button type="button" class="erp-exist-item" (click)="editRecordByRow(row)">

@@ -16,6 +16,7 @@ import { InvoiceBankDetails, PaymentsService } from '../payments.service';
 import { CommonService } from '../../../core/services/Common/common.service';
 import { attachInventorySaveToast } from '../inventory-save-toast/inventory-save-toast.component';
 import { isCompanyAdmin } from '../../../core/host/host-bridge';
+import { CompanyPrintSettingsService } from '../company-print-settings.service';
 import {
   INVENTORY_KPIS,
   INVENTORY_OPTIONS,
@@ -701,16 +702,27 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return !!q && row.some(cell => String(cell ?? '').trim().toLowerCase() === q);
   }
 
-  // Product / Service Master hint text: name/code/SKU exact → "Already exists",
+  
+    // Product / Service Master hint text: name/code/SKU exact → "Already exists",
+  // but the same name under a DIFFERENT Product Nature is allowed (e.g. a trading
+  // "Canon" and a Lease Asset "Canon"), so it is labelled as such.
   // Product Category exact → "Category already exists", otherwise similar.
   productExistingHint(row: string[]): string {
     const norm = (s: any) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
     const q = norm(this.genericNameValue());
-    if (q && [row[0], row[1], row[2]].some(c => norm(c) === q)) return 'Already exists · click to edit';
+    if (q && [row[0], row[1], row[2]].some(c => norm(c) === q)) {
+      const natureId = Number(this.formValues()['productNatureId']) || 0;
+      const rec: any = this.savedRecordObjects().find((r: any) =>
+        norm(r?.product_code ?? r?.productCode) === norm(row[0]));
+      const otherNatureId = Number(rec?.product_nature_id ?? rec?.productNatureId) || 0;
+      if (natureId && otherNatureId && natureId !== otherNatureId && norm(row[2]) === q) {
+        return `Same name, ${rec?.product_nature_name ?? rec?.productNatureName ?? 'other nature'} · click to edit`;
+      }
+      return 'Already exists · click to edit';
+    }
     if (q && norm(row[3]) === q) return 'Category already exists · click to edit';
     return 'Similar name · click to edit';
   }
-
   // Product / Service Master: a product whose name exactly matches (ignoring
   // case and extra spaces) another saved product in this segment, or another
   // row already in the pending list, AND has the same Product Nature, is a
@@ -9606,7 +9618,9 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
     };
   }
   
-    /** 348: tax summary by HSN/SAC and rate, printed under the items when the invoice has a GST-split line. */
+    /** 348: tax summary by HSN/SAC and rate, printed under the items when the invoice has a GST-split line.
+   *  Columns as Kapil Power's format: HSN/SAC | Tax Rate % | Taxable % (share of the invoice's taxable value)
+   *  | Taxable Value | CGST / SGST (rate + amount) or IGST | Total Tax. */
   private salesInvoiceHsnSummary(record: any, isInterstate: boolean): InventoryExportTable | undefined {
     const items: any[] = record?.items || [];
     const splitOf = (item: any) => (item?.gst_split ?? item?.gstSplit ?? []) as any[];
@@ -9637,6 +9651,8 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
     this.siRecordCharges(record).forEach(c => add(String(c.sac || ''), Number(c.rate) || 0, Number(c.amount) || 0, Number(c.tax) || 0));
 
     const list = [...map.values()].sort((a, b) => a.hsn.localeCompare(b.hsn) || a.rate - b.rate);
+    const grandTaxable = list.reduce((s, x) => s + x.taxable, 0);
+    const pct = (n: number) => `${Math.round((n + Number.EPSILON) * 100) / 100}%`;
     const tot = { taxable: 0, cgst: 0, sgst: 0, tax: 0 };
     const rows = list.map(x => {
       const taxable = r2(x.taxable);
@@ -9644,26 +9660,29 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
       const cgst = isInterstate ? 0 : r2(tax / 2);
       const sgst = isInterstate ? 0 : r2(tax - cgst);
       tot.taxable += taxable; tot.cgst += cgst; tot.sgst += sgst; tot.tax += tax;
-      const half = String(Math.round((x.rate / 2) * 100) / 100);
+      const half = pct(x.rate / 2);
       return [
         x.hsn || '-',
+        pct(x.rate),
+        grandTaxable > 0 ? pct((x.taxable / grandTaxable) * 100) : '-',
         this.moneyValue(taxable),
         ...(isInterstate
-          ? [String(x.rate), this.moneyValue(tax)]
+          ? [pct(x.rate), this.moneyValue(tax)]
           : [half, this.moneyValue(cgst), half, this.moneyValue(sgst)]),
         this.moneyValue(tax)
       ];
     });
     return {
-      columns: ['HSN/SAC', 'Taxable Value', ...(isInterstate ? ['Rate %', 'Amount'] : ['Rate %', 'Amount', 'Rate %', 'Amount']), 'Total Tax'],
+      columns: ['HSN/SAC', 'Tax Rate', 'Taxable %', 'Taxable Value',
+                ...(isInterstate ? ['Rate', 'Amount'] : ['Rate', 'Amount', 'Rate', 'Amount']), 'Total Tax'],
       columnGroups: [
-        ['HSN/SAC', 1], ['Taxable Value', 1],
+        ['HSN/SAC', 1], ['Tax Rate', 1], ['Taxable %', 1], ['Taxable Value', 1],
         ...(isInterstate ? [['IGST', 2]] : [['CGST', 2], ['SGST', 2]]) as Array<[string, number]>,
         ['Total Tax', 1]
       ],
       rows,
       totalRow: [
-        'Total',
+        'Total', '', '100%',
         this.moneyValue(r2(tot.taxable)),
         ...(isInterstate
           ? ['', this.moneyValue(r2(tot.tax))]
@@ -9687,6 +9706,7 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
   // hydrateSoldSerialsForDcLinkedSalesInvoiceLines), so the print fetches them
   // once (printInvoiceWithCopyType) and the rows read them from here.
   private readonly printSoldSerialsByItemId = new Map<number, string[]>();
+  private readonly printSettings = inject(CompanyPrintSettingsService);
 
   // "(S.No: SN1, SN2)" for a PI / SI print line, or '' when the line has no serials.
   private documentSerialText(item: any): string {
@@ -10131,17 +10151,28 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
         this.printInvoiceWithCopyType(kind, record, withBalance, mode, forceCopyType));
       return;
     }
-    // Previous: const output = (copyType?: string) => this.exportService.pdf(this.exportDocument({ ...payload, copyType }), mode);
-    // invoiceDocumentSink (Accounts Re-Print page) takes the finished document
-    // instead of it being downloaded/printed here.
-    const output = (copyType?: string) => {
-      const exportDoc = this.exportDocument({ ...payload, copyType: forceCopyType || copyType });
-      if (this.invoiceDocumentSink) {
-        this.invoiceDocumentSink(exportDoc);
-        return;
-      }
-      this.exportService.pdf(exportDoc, mode);
-    };
+    
+     const output = (copyType?: string) => {
+   const send = (exportDoc: InventoryExportDocument) => {
+     if (this.invoiceDocumentSink) {
+       this.invoiceDocumentSink(exportDoc);
+       return;
+     }
+     this.exportService.pdf(exportDoc, mode);
+   };
+   const exportDoc = this.exportDocument({ ...payload, copyType: forceCopyType || copyType });
+   if (kind !== 'salesInvoice') {
+     send(exportDoc);
+     return;
+   }
+   // 364: the company's signature / stamp, and its choice to print no Terms & Conditions
+   this.printSettings.get().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(ps => send({
+     ...exportDoc,
+     terms: ps.showTerms ? exportDoc.terms : [],
+     signatureImage: ps.signatureImage || undefined,
+     stampImage: ps.stampImage || undefined
+   }));
+ };
     const id = Number(record?.id);
     const status = this.normalizeKey(record?.status || '');
     if (!id || (status !== 'posted' && status !== 'paid')) {

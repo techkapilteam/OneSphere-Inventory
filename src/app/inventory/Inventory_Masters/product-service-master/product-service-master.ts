@@ -20,6 +20,14 @@ import { HsnSacPickerComponent } from '../../Inventory_Shared/hsn-sac-picker/hsn
 export class InventoryProductServiceMasterComponent extends InventoryScreenShell {
   override readonly config = productServiceMasterConfig;
 
+    /** The "existing products" suggestions show only while the name box is in use. */
+  readonly existPanelOpen = signal(false);
+
+  closeExistPanelSoon(): void {
+    // a short delay so a click on a suggestion still opens that product
+    setTimeout(() => this.existPanelOpen.set(false), 200);
+  }
+
   readonly pickedVariantId = signal<number | null>(null);
   readonly productNatureGuideVisible = signal(false);
 
@@ -181,7 +189,9 @@ export class InventoryProductServiceMasterComponent extends InventoryScreenShell
       } else if (key === 'consumable') {
         impact = 'Internal-use stock item. Purchased into inventory, issued/consumed by departments or operations, usually not treated as a sales item.';
       } else if (key === 'fixed asset') {
-        impact = 'Capital asset. Purchase and stock/serial identity can be tracked, but it is not normal sales stock; useful for asset/service-bundle mapping.';
+        impact = 'Capital asset for the company\'s own use. Purchase posts to "Fixed Asset - <category>"; it is not sold and cannot go on a lease contract (convert it to Lease Asset first).';
+      } else if (key === 'lease asset') {
+        impact = 'Asset given on lease (rental fleet). Purchase posts to "Lease Asset - <category>"; only Lease Assets can go on a lease contract; not sold. If the same model is also traded, name this product "<name> (Lease)".';
       } else if (key === 'service') {
         impact = 'Non-stock service. No warehouse stock movement; used for purchase/sales billing, SAC/GST, pricing type and rental/service billing.';
       } else if (key === 'service bundle') {
