@@ -39,7 +39,7 @@ export class CompanyPrintSettingsService {
         catchError(() => of(DEFAULTS)),
         shareReplay(1)
       );
-      this.cache = { key, settings$ };
+      this.cache = { key, settings$ };  
     }
     return this.cache.settings$;
   }
