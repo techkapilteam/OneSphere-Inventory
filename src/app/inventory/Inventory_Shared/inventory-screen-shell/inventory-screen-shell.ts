@@ -10165,10 +10165,14 @@ private salesInvoiceDocumentRows(record: any, isInterstate = false, withSerials 
      send(exportDoc);
      return;
    }
-   // 364: the company's signature / stamp, and its choice to print no Terms & Conditions
+      // 364: the company's signature / stamp, and its choice to print no Terms & Conditions
+   // 366: ... and no Previous / Current Balance
    this.printSettings.get().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(ps => send({
      ...exportDoc,
      terms: ps.showTerms ? exportDoc.terms : [],
+     summary: ps.showBalance
+       ? exportDoc.summary
+       : (exportDoc.summary ?? []).filter(([label]) => !/^(previous|current) balance$/i.test(String(label).trim())),
      signatureImage: ps.signatureImage || undefined,
      stampImage: ps.stampImage || undefined
    }));
