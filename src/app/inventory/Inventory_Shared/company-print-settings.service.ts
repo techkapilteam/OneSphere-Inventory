@@ -8,9 +8,10 @@ export interface CompanyPrintSettings {
   signatureImage: string | null;
   stampImage: string | null;
   showTerms: boolean;
+  showBalance: boolean;
 }
 
-const DEFAULTS: CompanyPrintSettings = { signatureImage: null, stampImage: null, showTerms: true };
+const DEFAULTS: CompanyPrintSettings = { signatureImage: null, stampImage: null, showTerms: true, showBalance: true };
 
 /**
  * Reads api/inventory/print-settings once per company and keeps it for the session.
@@ -31,7 +32,8 @@ export class CompanyPrintSettingsService {
           return {
             signatureImage: d.signatureImage ?? d.signature_image ?? null,
             stampImage: d.stampImage ?? d.stamp_image ?? null,
-            showTerms: (d.showTerms ?? d.show_terms) !== false
+            showTerms: (d.showTerms ?? d.show_terms) !== false,
+            showBalance: (d.showBalance ?? d.show_balance) !== false
           } as CompanyPrintSettings;
         }),
         catchError(() => of(DEFAULTS)),
