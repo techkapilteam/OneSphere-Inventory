@@ -190,7 +190,7 @@ export interface LeaseAmendmentRequest {
 }
 
 /** Phase 6d: security deposit register. */
-export type LeaseDepositType = 'received' | 'refunded' | 'adjusted';
+export type LeaseDepositType = 'received' | 'refunded' | 'adjusted' | 'carry_in' | 'carry_out';
 
 export interface LeaseDepositEntry {
   id: number;
@@ -209,8 +209,10 @@ export interface LeaseDepositEntry {
 export interface LeaseDepositSummary {
   agreed: number;
   received: number;
+  carriedIn?: number;    // 366: moved in from the renewed contract
   refunded: number;
   adjusted: number;
+  carriedOut?: number;   // 366: moved to the renewal
   balance: number;
   entries: LeaseDepositEntry[];
 }
@@ -224,7 +226,8 @@ export interface LeaseDepositRequest {
 }
 
 export const LEASE_DEPOSIT_TYPE_LABELS: Record<LeaseDepositType, string> = {
-  received: 'Received', refunded: 'Refunded', adjusted: 'Adjusted against dues'
+  received: 'Received', refunded: 'Refunded', adjusted: 'Adjusted against dues',
+  carry_in: 'Carried from previous contract', carry_out: 'Carried to renewal'
 };
 
 export interface LeaseContractListItem {

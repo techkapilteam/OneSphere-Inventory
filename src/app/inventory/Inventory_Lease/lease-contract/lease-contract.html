@@ -627,11 +627,15 @@
                                         </tbody>
                                     </table>
                                     }
-                                                                        @if (d.deposit && (d.deposit.entries.length || d.deposit.agreed > 0)) {
+                                    @if (d.deposit && (d.deposit.entries.length || d.deposit.agreed > 0)) {
                                     <div class="pr-expand-hdr" style="margin-top:10px"><i class="pi pi-wallet"></i>
-                                        <span>Security deposit: agreed ₹{{ d.deposit.agreed | number:'1.2-2' }} · received ₹{{ d.deposit.received | number:'1.2-2' }}
-                                            · refunded ₹{{ d.deposit.refunded | number:'1.2-2' }} · adjusted ₹{{ d.deposit.adjusted | number:'1.2-2' }}
-                                            · <strong>held ₹{{ d.deposit.balance | number:'1.2-2' }}</strong></span></div>
+                                       <span>Security deposit: agreed ₹{{ d.deposit.agreed | number:'1.2-2' }} · received ₹{{ d.deposit.received | number:'1.2-2' }}
+                                                @if (d.deposit.carriedIn) { · carried in ₹{{ d.deposit.carriedIn | number:'1.2-2' }} }
+                                                · refunded ₹{{ d.deposit.refunded | number:'1.2-2' }} · adjusted ₹{{ d.deposit.adjusted | number:'1.2-2' }}
+                                                @if (d.deposit.carriedOut) { · carried to renewal ₹{{ d.deposit.carriedOut | number:'1.2-2' }} }
+                                                · <strong>held ₹{{ d.deposit.balance | number:'1.2-2' }}</strong>
+                                        </span>
+                                        </div>
                                     @if (d.deposit.entries.length) {
                                     <table class="pr-expand-items-table">
                                         <thead><tr><th>Date</th><th>Entry</th><th class="text-end">Amount</th><th>Voucher / JV</th><th>Remarks</th><th>Status</th><th></th></tr></thead>
@@ -644,8 +648,9 @@
                                                 <td>{{ e.voucherNo || e.jvNo || '-' }}@if (e.reversalJvNo) { <br><small class="inventory-field-hint">reversed: {{ e.reversalJvNo }}</small> }</td>
                                                 <td>{{ e.remarks || '-' }}</td>
                                                 <td>{{ e.status === 'cancelled' ? 'Cancelled' : 'Active' }}</td>
-                                                <td>@if (e.status === 'active') {
-                                                    <button type="button" class="erp-btn btn-white btn-sm" (click)="lcCancelDeposit(d.id, e)">Cancel</button> }</td>
+                                                <td>@if (e.status === 'active' && e.entryType !== 'carry_in' && e.entryType !== 'carry_out') {
+                                                    <button type="button" class="erp-btn btn-white btn-sm" (click)="lcCancelDeposit(d.id, e)">Cancel</button> }
+                                                </td>
                                             </tr>
                                             }
                                         </tbody>
@@ -693,7 +698,7 @@
             @if (d.action === 'close' && d.contract.depositBalance > 0) {
             <p class="text-danger" style="margin-top:-4px">
                 <i class="pi pi-exclamation-triangle"></i> A security deposit of ₹{{ d.contract.depositBalance | number:'1.2-2' }} is still held.
-                Refund or adjust it (Deposit) before or after closing.
+                Refund or adjust it (Deposit) first; the contract cannot be closed while deposit is held.
             </p>
             }
             @if (d.action !== 'close') {
@@ -752,6 +757,10 @@
                 (no new challan; meters continue from their last reading, rates copied). {{ d.contract.contractNo }} is
                 closed.
                 It must be billed up to {{ lcDate(d.contract.endDate) }} first.
+                @if (d.contract.deposit?.balance) {
+                    <br><strong>Deposit:</strong> ₹{{ d.contract.deposit!.balance | number:'1.2-2' }} held moves to the new contract.
+                    To settle dues from it, use Deposit → Adjusted on {{ d.contract.contractNo }} before renewing.
+                    }
             </p>
             <div class="inventory-transaction-header">
                 <div class="erp-form-group">
