@@ -6,7 +6,7 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, Subject, catchError, concatMap, debounceTime, distinctUntilChanged, forkJoin, from, map, of, switchMap, tap } from 'rxjs';
+import { Observable, Subject, catchError, concatMap, debounceTime, distinctUntilChanged, forkJoin, from, map, of, switchMap, tap, throwError } from 'rxjs';
 import { ApiResponse, AttributeItem, BomItem, BomLineItem, PriceListItem, WorkCenterItem, AttributeValueItem, BranchInvItem, CategoryItem, ChannelPartnerItem, ContactItem, CustomerItem, GstRateGuide, HsnSacItem, InventoryConfigService, PaymentTermItem, ProductApplicableVariant, ProductBundleItem, ProductItem, ProductTypeItem, ProductUomConversion, ProductVariantStockAttribute, ProductVariantStockControl, SegmentItem, SerialPolicyItem, TaxCodeSuggestion, UomItem, VariantCombinationRow, VariantItem, VendorItem, WarehouseItem,ProductGstSplitRow } from '../inventory-config.service';
 import { AvailableStock, InventoryTransactionsService, PurchaseRefDoc, ServiceBundleConsumption, TransportDetails, UinRegistrationRow, UinRegistrationSaveItem, IdentifierRegistrationRow, IdentifierRegistrationSaveItem, RegistrationPolicyOption } from '../inventory-transactions.service';
 import { applyInventoryTextCase, inventoryTextCaseForField, inventoryTextCaseForLineColumn, toInventoryTitleCase } from '../inventory-text-case.util';
@@ -7404,13 +7404,13 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   // saveGlobalContact() -> sp_upsert_global_contact, now a true upsert —
   // see 146_global_contact_upsert.sql) rather than the company-scoped
   // inv_contacts table this used to call saveContact() against. Contact
-  // Type isn't sent — global.tbl_mst_contact has no matching plain column
-  // for it (only an FK to a separate entity-types master, out of scope
-  // here), so the field was dropped from the popup entirely rather than
-  // kept as a cosmetic no-op.
+  // Type is sent because the Contacts screen hides contacts without one.
+  // Mobile is mandatory; the API refuses one that already exists.
   saveQuickContact(): void {
     const name = this.quickAddName().trim();
     if (!name) { this.quickAddError.set('Contact name is required.'); return; }
+    const quickContactMobile = String(this.formValues()['quickContactMobile'] ?? '').trim();
+    if (!/^[0-9]{10}$/.test(quickContactMobile)) { this.quickAddError.set('Please enter a valid 10-digit mobile number.'); return; }
     const quickContactPanError = this.panValidationMessage(this.formValues()['quickContactPan']);
     if (quickContactPanError) { this.quickAddError.set(quickContactPanError); return; }
     if (this.isSavingQuickAdd()) return;
@@ -7424,7 +7424,8 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     this.quickAddError.set('');
     this.inventoryConfigService.saveGlobalContact({
       name,
-      mobile: v['quickContactMobile'] || null,
+      contact_type: v['quickContactType'] || 'Business Entity',
+      mobile: quickContactMobile,
       email: v['quickContactEmail'] || null,
       gstin: v['quickContactGstin'] || null,
       pan: v['quickContactPan'] || null,
@@ -8277,6 +8278,18 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
     return this.config?.key === 'vendorMaster' || this.config?.key === 'customerMaster' || this.config?.key === 'channelPartnerMaster';
   }
 
+  // Before a Vendor/Customer/Channel Partner save: stop it when the linked
+  // contact would get a mobile that another contact already has. Only that
+  // refusal (400) stops the save; any other failure of the check does not.
+  private checkLinkedContactMobile(payload: Record<string, any>): Observable<unknown> {
+    const contactId = Number(payload['contact_id']);
+    const mobile = String(payload['mobile'] ?? '').trim();
+    if (payload['contact_source'] !== 'global_contact' || !Number.isFinite(contactId) || contactId <= 0 || !mobile) return of(null);
+    return this.inventoryConfigService.checkGlobalContactMobile(contactId, mobile).pipe(
+      catchError(err => err?.status === 400 ? throwError(() => err) : of(null))
+    );
+  }
+
   // After a Vendor/Customer save succeeds, push any edits made to the
   // autofilled contact fields (name/mobile/email/gstin/pan/address) back
   // onto the linked contact record — global.tbl_mst_contact for a
@@ -8333,19 +8346,22 @@ export class InventoryScreenShell implements OnInit, AfterViewInit, AfterViewChe
   }
 
   private saveVendorWithContactWriteback(payload: Record<string, any>, id?: number | null): Observable<ApiResponse<any>> {
-    return this.inventoryConfigService.saveVendor(payload, id).pipe(
+    return this.checkLinkedContactMobile(payload).pipe(
+      concatMap(() => this.inventoryConfigService.saveVendor(payload, id)),
       concatMap(res => res.success ? this.writeBackLinkedContact(payload).pipe(map(() => res)) : of(res))
     );
   }
 
   private saveCustomerWithContactWriteback(payload: Record<string, any>, id?: number | null): Observable<ApiResponse<any>> {
-    return this.inventoryConfigService.saveCustomer(payload, id).pipe(
+    return this.checkLinkedContactMobile(payload).pipe(
+      concatMap(() => this.inventoryConfigService.saveCustomer(payload, id)),
       concatMap(res => res.success ? this.writeBackLinkedContact(payload).pipe(map(() => res)) : of(res))
     );
   }
 
   private saveChannelPartnerWithContactWriteback(payload: Record<string, any>, id?: number | null): Observable<ApiResponse<any>> {
-    return this.inventoryConfigService.saveChannelPartner(payload, id).pipe(
+    return this.checkLinkedContactMobile(payload).pipe(
+      concatMap(() => this.inventoryConfigService.saveChannelPartner(payload, id)),
       concatMap(res => res.success ? this.writeBackLinkedContact(payload).pipe(map(() => res)) : of(res))
     );
   }
