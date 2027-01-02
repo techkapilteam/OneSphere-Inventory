@@ -1,0 +1,42 @@
+/* Handover / Return. The shared inventory styles do the layout; only screen specifics here. */
+
+.lm-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+}
+
+.lm-selected > td {
+  background: var(--erp-row-selected-bg, rgba(59, 130, 246, 0.08));
+}
+
+.lm-cancelled > td {
+  opacity: 0.55;
+}
+
+.lm-reading {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+
+  small {
+    grid-column: 2;
+  }
+}
+
+.inventory-field-hint {
+  display: block;
+}
+
+.lm-photos { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.lm-photo { position: relative; width: 44px; height: 44px; border: 1px solid #cbd5e1; border-radius: 5px; overflow: hidden; }
+.lm-photo img { width: 100%; height: 100%; object-fit: cover; cursor: pointer; }
+.lm-photo button { position: absolute; top: 0; right: 0; border: 0; background: rgba(255,255,255,.85); color: #b91c1c;
+                   font-size: 9px; padding: 0 3px; cursor: pointer; }
+.lm-photo-add { width: 44px; height: 44px; border: 1px dashed #93c5fd; border-radius: 5px; display: flex; align-items: center;
+                justify-content: center; color: #1d4ed8; cursor: pointer; background: #fff; }
+.lm-photo-add input { display: none; }

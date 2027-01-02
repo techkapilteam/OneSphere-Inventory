@@ -87,7 +87,7 @@ describe('PurchaseInvoiceAttachmentsComponent (item 11)', () => {
       expect(uploadSpy).not.toHaveBeenCalled();
     });
 
-    it('rejects a file over the 25 MB limit before calling the upload endpoint', () => {
+    it('rejects a PDF over the 25 MB limit before calling the upload endpoint', () => {
       const uploadSpy = vi.spyOn((component as any).txService, 'uploadPurchaseInvoiceAttachment');
       component.onFileSelected(makeChangeEvent(makeFile('big.pdf', 26 * 1024 * 1024)));
 
@@ -95,15 +95,27 @@ describe('PurchaseInvoiceAttachmentsComponent (item 11)', () => {
       expect(uploadSpy).not.toHaveBeenCalled();
     });
 
-    it('accepts every extension the backend whitelist allows', () => {
+    it('accepts PDF, JPG and PNG', () => {
       const uploadSpy = vi.spyOn((component as any).txService, 'uploadPurchaseInvoiceAttachment')
         .mockReturnValue(of({ success: true, message: 'ok', data: makeAttachment({ id: 99 }) }));
-      for (const ext of ['pdf', 'jpg', 'jpeg', 'png', 'docx', 'xlsx', 'csv']) {
+      for (const ext of ['pdf', 'jpg', 'jpeg', 'png']) {
         component.uploadError.set('');
         component.onFileSelected(makeChangeEvent(makeFile(`file.${ext}`, 100)));
         expect(component.uploadError()).toBe('');
       }
-      expect(uploadSpy).toHaveBeenCalledTimes(7);
+      expect(uploadSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it('labels files picked before the first save as <PI number>/<n>', () => {
+      fixture.componentRef.setInput('purchaseInvoiceId', 0);
+      fixture.componentRef.setInput('purchaseInvoiceNumber', 'PI-0001');
+      fixture.detectChanges();
+      component.onFileSelected(makeChangeEvent(makeFile('a.pdf', 100)));
+      component.onFileSelected(makeChangeEvent(makeFile('b.pdf', 100)));
+
+      expect(component.pendingFiles().length).toBe(2);
+      expect(component.pendingLabel(0)).toBe('PI-0001/1');
+      expect(component.pendingLabel(1)).toBe('PI-0001/2');
     });
   });
 

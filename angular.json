@@ -11,7 +11,9 @@
       "architect": {
         "build": {
           "builder": "@angular-architects/native-federation:build",
-          "options": {},
+          "options": {
+            "cacheExternalArtifacts": true
+          },
           "configurations": {
             "production": {
               "target": "global-erp:esbuild:production"
@@ -29,7 +31,7 @@
             "target": "global-erp:serve-original:development",
             "rebuildDelay": 500,
             "dev": true,
-            "cacheExternalArtifacts": false,
+            "cacheExternalArtifacts": true,
             "port": 0
           }
         },

@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { Component, computed, signal } from '@angular/core';
+// Previous: import { Component, computed, signal } from '@angular/core';
+import { Component, computed, effect, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { NgSelectModule } from '@ng-select/ng-select';
@@ -19,6 +20,14 @@ import { HsnSacPickerComponent } from '../../Inventory_Shared/hsn-sac-picker/hsn
 export class InventoryProductServiceMasterComponent extends InventoryScreenShell {
   override readonly config = productServiceMasterConfig;
 
+    /** The "existing products" suggestions show only while the name box is in use. */
+  readonly existPanelOpen = signal(false);
+
+  closeExistPanelSoon(): void {
+    // a short delay so a click on a suggestion still opens that product
+    setTimeout(() => this.existPanelOpen.set(false), 200);
+  }
+
   readonly pickedVariantId = signal<number | null>(null);
   readonly productNatureGuideVisible = signal(false);
 
@@ -36,6 +45,35 @@ export class InventoryProductServiceMasterComponent extends InventoryScreenShell
 
   private pmTabsPinned = false;
   private readonly onProductMasterTabsScroll = () => this.syncProductMasterTabsPin();
+
+  constructor() {
+    super();
+    // Product natures arrive asynchronously (GET /inventory/config/product-types),
+    // so apply the default once they're loaded. untracked() keeps this effect
+    // from re-running on every form edit -- it only reacts to the natures list.
+    effect(() => {
+      if (!this.productNatureObjects.length) return;
+      untracked(() => this.applyDefaultProductNature());
+    });
+  }
+
+  // A fresh form (after Save or Clear) gets the default nature again.
+  override clearConfigForm(): void {
+    super.clearConfigForm();
+    this.applyDefaultProductNature();
+  }
+
+  // New products default to "Physical Stock". Never overrides a nature that is
+  // already set (editing a saved product, or the BOM "Add Product" return flow).
+  private applyDefaultProductNature(): void {
+    if (this.editingId() !== null) return;
+    const values = this.formValues();
+    if (values['productNatureId'] || values['productNatureName']) return;
+    const nature = this.productNatureObjects.find(n =>
+      String(n.type_name || '').trim().toLowerCase() === 'physical stock'
+    );
+    if (nature) this.onProductNatureChange(nature.id);
+  }
 
   override ngAfterViewInit(): void {
     super.ngAfterViewInit();
@@ -151,7 +189,9 @@ export class InventoryProductServiceMasterComponent extends InventoryScreenShell
       } else if (key === 'consumable') {
         impact = 'Internal-use stock item. Purchased into inventory, issued/consumed by departments or operations, usually not treated as a sales item.';
       } else if (key === 'fixed asset') {
-        impact = 'Capital asset. Purchase and stock/serial identity can be tracked, but it is not normal sales stock; useful for asset/service-bundle mapping.';
+        impact = 'Capital asset for the company\'s own use. Purchase posts to "Fixed Asset - <category>"; it is not sold and cannot go on a lease contract (convert it to Lease Asset first).';
+      } else if (key === 'lease asset') {
+        impact = 'Asset given on lease (rental fleet). Purchase posts to "Lease Asset - <category>"; only Lease Assets can go on a lease contract; not sold. If the same model is also traded, name this product "<name> (Lease)".';
       } else if (key === 'service') {
         impact = 'Non-stock service. No warehouse stock movement; used for purchase/sales billing, SAC/GST, pricing type and rental/service billing.';
       } else if (key === 'service bundle') {
@@ -197,29 +237,30 @@ export class InventoryProductServiceMasterComponent extends InventoryScreenShell
       .join(' | ')
   );
 
-  private static readonly PRICING_TYPE_VISIBLE_NATURES = new Set(['Service', 'Service Bundle', 'Digital / Subscription']);
-  private static readonly BUNDLE_ELIGIBLE_NATURES = new Set(['Fixed Asset', 'Service', 'Consumable']);
 
-  readonly pricingTypeVisible = computed(() => {
-    const natureName = this.selectedProductNature()?.type_name;
-    return !!natureName && InventoryProductServiceMasterComponent.PRICING_TYPE_VISIBLE_NATURES.has(natureName);
+   // Service Bundle (or any nature flagged as a bundle parent) has a kit / composition
+  readonly bundleCompositionVisible = computed(() => {
+    const nature: any = this.selectedProductNature();
+    return !!nature && (nature.is_bundle_parent === true || nature.type_name === 'Service Bundle');
   });
-
-  readonly rentalUnitVisible = computed(() =>
-    this.pricingTypeVisible() && this.formValues()['pricingType'] === 'Rental'
-  );
-
-  readonly bundleCompositionVisible = computed(() =>
-    this.selectedProductNature()?.type_name === 'Service Bundle'
-  );
 
   readonly bundleSectionExpanded = signal(true);
 
-  readonly bundleEligibleProductOptions = computed(() =>
-    this.loadedProductObjects().filter(p =>
-      !!p.product_nature_name && InventoryProductServiceMasterComponent.BUNDLE_ELIGIBLE_NATURES.has(p.product_nature_name) && p.id !== this.editingId()
-    )
-  );
+   // Kit items: products whose nature is flagged "allowed in bundle" (migration 300:
+  // every nature except Service Bundle itself), active, and not this product.
+  readonly bundleEligibleProductOptions = computed(() => {
+    const products = this.loadedProductObjects();
+    const natures: any[] = this.productNatureObjects || [];
+    const allowedIds = new Set(natures.filter(n => n.allowed_in_bundle === true && n.is_bundle_parent !== true).map(n => Number(n.id)));
+    return products.filter(p =>
+      p.id !== this.editingId()
+      && (p.status || 'active') === 'active'
+      && (allowedIds.size
+            ? allowedIds.has(Number(p.product_nature_id))
+            // natures not loaded yet: anything that is not a Service Bundle
+            : !!p.product_nature_name && p.product_nature_name !== 'Service Bundle')
+    );
+  });
 
   findBundleEligibleProductById(id: number | null): ProductItem | null {
     if (!id) return null;

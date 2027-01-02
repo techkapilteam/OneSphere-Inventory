@@ -1,0 +1,56 @@
+@if (!readOnly) {
+<label class="att-upload-btn" [class.is-disabled]="uploading() || compressing() || isFull()">
+  <i [class]="uploading() || compressing() ? 'pi pi-spin pi-spinner' : 'pi pi-upload'"></i>
+  {{ compressing() ? 'Compressing PDF...' : uploading() ? 'Uploading...' : 'Choose File(s)' }}
+  <span class="att-upload-hint">PDF / JPG / PNG, 5 MB, max {{ maxFiles }}</span>
+  <input type="file" multiple hidden [attr.accept]="accept" [disabled]="uploading() || compressing() || isFull()"
+    (change)="onFilesSelected($event)" />
+</label>
+}
+
+@if (error()) {
+<small class="att-error">{{ error() }}</small>
+}
+@if (loading()) {
+<p class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i> Loading files...</p>
+} @else if (docId && !saved().length) {
+<p class="inventory-field-hint">No files attached.</p>
+}
+
+@if (failed().length) {
+<small class="att-error">
+  {{ failed().length }} file(s) not uploaded. The entry itself is saved.
+  <button type="button" class="erp-btn btn-white btn-sm" [disabled]="uploading()" (click)="retryFailed()"><i class="pi pi-refresh"></i> Retry</button>
+</small>
+<ul class="att-list">
+  @for (item of failed(); track item; let i = $index) {
+  <li>
+    <i class="pi pi-exclamation-triangle"></i>
+    <span class="att-name" [title]="item.message">{{ item.target.number }} - {{ item.file.name }}: {{ item.message }}</span>
+    <button type="button" class="att-btn danger" title="Remove" (click)="removeFailed(i)"><i class="pi pi-trash"></i></button>
+  </li>
+  }
+</ul>
+}
+
+@if (saved().length || pending().length) {
+<ul class="att-list">
+  @for (doc of saved(); track doc.id) {
+  <li>
+    <i class="pi" [ngClass]="isPdf(doc.fileName) ? 'pi-file-pdf' : 'pi-image'"></i>
+    <span class="att-name" [title]="doc.fileName">{{ doc.fileName }}</span>
+    <span class="att-size">{{ sizeLabel(doc.fileSizeBytes) }}</span>
+    <button type="button" class="att-btn" title="View" (click)="viewSaved(doc)"><i class="pi pi-eye"></i></button>
+  </li>
+  }
+  @for (file of pending(); track file; let i = $index) {
+  <li>
+    <i class="pi" [ngClass]="isPdf(file.name) ? 'pi-file-pdf' : 'pi-image'"></i>
+    <span class="att-name" [title]="file.name">{{ pendingLabel(i) }}</span>
+    <span class="att-size">{{ sizeLabel(file.size) }}</span>
+    <button type="button" class="att-btn" title="View" (click)="viewPending(file)"><i class="pi pi-eye"></i></button>
+    <button type="button" class="att-btn danger" title="Remove" (click)="removePending(i)"><i class="pi pi-trash"></i></button>
+  </li>
+  }
+</ul>
+}

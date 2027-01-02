@@ -11,7 +11,13 @@
   display: block;
 }
 
-.pms-bank-details {
+.pms-bank-details,
+.pms-advance {
   border-top: 1px dashed #e2e6ee;
   padding-top: 10px;
+}
+
+.pms-advance-note {
+  font-size: 12px;
+  color: #6b7280;
 }

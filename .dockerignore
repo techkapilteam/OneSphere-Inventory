@@ -1,0 +1,11 @@
+node_modules
+dist
+.angular
+.git
+.vscode
+.idea
+coverage
+**/.env
+**/.env.*
+# the walkthrough video is mounted from the server, never built into the image
+public/guide-videos

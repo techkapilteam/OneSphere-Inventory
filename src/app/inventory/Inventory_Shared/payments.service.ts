@@ -1,6 +1,6 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, catchError, forkJoin, map, of } from 'rxjs';
+import { Observable, catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { ApiResponse } from './inventory-config.service';
 import { currentAccessToken } from '../../core/host/host-bridge';
 
@@ -49,6 +49,8 @@ export interface PaymentVoucherAllocation {
   invoice_id: number;
   invoice_number?: string;
   allocated_amount: number;
+  // Full invoice amount in the party ledger (list API only).
+  invoice_amount?: number | null;
 }
 
 export interface AvailableNote {
@@ -58,6 +60,8 @@ export interface AvailableNote {
   note_date?: string;
   reason?: string;
   return_number?: string;
+  /** Purchase / Sales Invoice the note was raised against. */
+  invoice_number?: string;
   total_amount: number;
   applied_amount: number;
   outstanding: number;
@@ -67,6 +71,33 @@ export interface PaymentVoucherMode {
   mode_key: string;
   amount: number;
   ref_json?: Record<string, string>;
+}
+
+/** A receipt already in the customer's ledger that still has money left to adjust. */
+export interface CustomerAdvance {
+  source_no: string;
+  source_date?: string;
+  source: 'accounts' | 'inventory';
+  particulars?: string;
+  received: number;
+  adjusted: number;
+  available: number;
+  /** The ADVANCES ledger in Accounts (its name may differ from the customer). */
+  account_id?: number;
+  ledger_name?: string;
+  /** Ledger named like the customer — listed first. */
+  same_name?: boolean;
+}
+
+/** Advance used on a saved Customer Receipt. */
+export interface PaymentVoucherAdvance {
+  source_no: string;
+  source_date?: string;
+  amount: number;
+  /** Adjustment JV in Accounts (Dr ADVANCES / Cr Sundry Debtors). */
+  jv_no?: string;
+  /** The ADVANCES ledger it came from. */
+  ledger_name?: string;
 }
 
 export interface PaymentVoucherAccountOption {
@@ -96,6 +127,14 @@ export interface PaymentVoucherBankDetails {
   upiNames: PaymentVoucherAccountOption[];
 }
 
+/** Bank block printed at the foot of a Sales Invoice. */
+export interface InvoiceBankDetails {
+  bankName: string;
+  branchName: string;
+  accountNo: string;
+  ifscCode: string;
+}
+
 export interface PaymentVoucher {
   id: number;
   voucher_number: string;
@@ -112,11 +151,19 @@ export interface PaymentVoucher {
   tcs_amount: number;
   tcs_percentage?: number;
   net_amount: number;
+  // Snapshot taken at save time; null on vouchers saved before it existed.
+  previous_balance?: number | null;
+  remaining_due?: number | null;
+  // Receipts: Accounts clearance of the bank/cheque leg (N pending, Y cleared,
+  // R returned). Null for cash receipts.
+  clear_status?: string | null;
+  clear_date?: string | null;
   narration?: string;
   status: string;
   created_at?: string;
   allocations: PaymentVoucherAllocation[];
   modes: PaymentVoucherMode[];
+  advances: PaymentVoucherAdvance[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -253,6 +300,7 @@ export class PaymentsService {
       note_date: r?.noteDate ?? r?.note_date,
       reason: r?.reason,
       return_number: r?.returnNumber ?? r?.return_number,
+      invoice_number: r?.invoiceNumber ?? r?.invoice_number,
       total_amount: r?.totalAmount ?? r?.total_amount ?? 0,
       applied_amount: r?.appliedAmount ?? r?.applied_amount ?? 0,
       outstanding: r?.outstanding ?? 0
@@ -276,6 +324,10 @@ export class PaymentsService {
       tcs_amount: r?.tcsAmount ?? r?.tcs_amount ?? 0,
       tcs_percentage: r?.tcsPercentage ?? r?.tcs_percentage,
       net_amount: r?.netAmount ?? r?.net_amount ?? 0,
+      previous_balance: r?.previousBalance ?? r?.previous_balance ?? null,
+      remaining_due: r?.remainingDue ?? r?.remaining_due ?? null,
+      clear_status: r?.clearStatus ?? r?.clear_status ?? null,
+      clear_date: r?.clearDate ?? r?.clear_date ?? null,
       narration: r?.narration,
       status: r?.status || 'posted',
       created_at: r?.createdAt ?? r?.created_at,
@@ -283,13 +335,36 @@ export class PaymentsService {
         invoice_type: a?.invoiceType ?? a?.invoice_type,
         invoice_id: a?.invoiceId ?? a?.invoice_id,
         invoice_number: a?.invoiceNumber ?? a?.invoice_number,
-        allocated_amount: a?.allocatedAmount ?? a?.allocated_amount ?? 0
+        allocated_amount: a?.allocatedAmount ?? a?.allocated_amount ?? 0,
+        invoice_amount: a?.invoiceAmount ?? a?.invoice_amount ?? null
       })),
       modes: (r?.modes || []).map((m: any) => ({
         mode_key: m?.modeKey ?? m?.mode_key,
         amount: m?.amount ?? 0,
         ref_json: m?.refJson ?? m?.ref_json ?? {}
+      })),
+      advances: (r?.advances || []).map((a: any) => ({
+        source_no: a?.sourceNo ?? a?.source_no ?? '',
+        source_date: a?.sourceDate ?? a?.source_date,
+        amount: Number(a?.amount ?? 0),
+        jv_no: a?.jvNo ?? a?.jv_no ?? undefined,
+        ledger_name: a?.ledgerName ?? a?.ledger_name ?? undefined
       }))
+    };
+  }
+
+  private normAdvance(r: any): CustomerAdvance {
+    return {
+      source_no: r?.sourceNo ?? r?.source_no ?? '',
+      source_date: r?.sourceDate ?? r?.source_date,
+      source: r?.source ?? 'accounts',
+      particulars: r?.particulars,
+      received: Number(r?.received ?? 0),
+      adjusted: Number(r?.adjusted ?? 0),
+      available: Number(r?.available ?? 0),
+      account_id: r?.accountId ?? r?.account_id ?? undefined,
+      ledger_name: r?.ledgerName ?? r?.ledger_name ?? undefined,
+      same_name: !!(r?.sameName ?? r?.same_name)
     };
   }
 
@@ -297,6 +372,14 @@ export class PaymentsService {
     const params = new HttpParams().set('partyType', partyType).set('partyId', String(partyId));
     return this.http.get<ApiResponse<any[]>>(this.url('outstanding-invoices'), { headers: this.headers(), params }).pipe(
       map(res => ({ ...res, data: (res.data ?? []).map(r => this.normOutstanding(r)) }))
+    );
+  }
+
+  // Party's closing balance in the Accounts ledger (vendor: what we owe, customer: what they owe).
+  getPartyLedgerBalance(partyType: 'vendor' | 'customer', partyId: number): Observable<ApiResponse<number>> {
+    const params = new HttpParams().set('partyType', partyType).set('partyId', String(partyId));
+    return this.http.get<ApiResponse<any>>(this.url('party-ledger-balance'), { headers: this.headers(), params }).pipe(
+      map(res => ({ ...res, data: Number(res.data) || 0 }))
     );
   }
 
@@ -327,6 +410,29 @@ export class PaymentsService {
     return this.http.get<ApiResponse<any[]>>(this.url('available-notes'), { headers: this.headers(), params }).pipe(
       map(res => ({ ...res, data: (res.data ?? []).map(r => this.normNote(r)) }))
     );
+  }
+
+  getCustomerAdvances(customerId: number): Observable<ApiResponse<CustomerAdvance[]>> {
+    const params = new HttpParams().set('customerId', String(customerId));
+    return this.http.get<ApiResponse<any[]>>(this.url('customer-advances'), { headers: this.headers(), params }).pipe(
+      map(res => ({ ...res, data: (res.data ?? []).map(r => this.normAdvance(r)) }))
+    );
+  }
+
+  // Vendor Payment > Advance Adjustment: advances paid to the vendor (debit
+  // balances under ADVANCES in Accounts). Same shape as the customer list.
+  getVendorAdvances(vendorId: number): Observable<ApiResponse<CustomerAdvance[]>> {
+    const params = new HttpParams().set('vendorId', String(vendorId));
+    return this.http.get<ApiResponse<any[]>>(this.url('vendor-advances'), { headers: this.headers(), params }).pipe(
+      map(res => ({ ...res, data: (res.data ?? []).map(r => this.normAdvance(r)) }))
+    );
+  }
+
+  // Copy type (migration 276): counts one print of a posted Customer Receipt and
+  // returns the print count before it (0 = Original, more = Duplicate; null =
+  // Vendor Payment / cancelled, printed without a copy type).
+  markCustomerReceiptPrinted(id: number): Observable<ApiResponse<{ previousPrintCount: number | null }>> {
+    return this.http.post<ApiResponse<{ previousPrintCount: number | null }>>(this.url(`vouchers/${id}/printed`), {}, { headers: this.headers() });
   }
 
   getPaymentVouchers(voucherType?: 'payment' | 'receipt', segmentId?: number | null): Observable<ApiResponse<PaymentVoucher[]>> {
@@ -370,6 +476,38 @@ export class PaymentsService {
     );
   }
 
+  /** Bank printed on the Sales Invoice: the Primary bank of Accounts > Bank
+   *  Configuration (the first active one when none is primary), with bank
+   *  name / branch / account no / IFSC from /Accounts/ViewBankInformation.
+   *  That call needs the Bank Config view permission, so when it fails the
+   *  list row's own branch / account no are used and IFSC stays blank.
+   *  Emits null (never errors) when no bank is configured. */
+  getInvoiceBankDetails(): Observable<InvoiceBankDetails | null> {
+    const params = this.accountsParams();
+    return this.http.get<any>(this.accountsUrl('GetBankntList'), { headers: this.headers(), params }).pipe(
+      map(res => this.normBankOptions(res?.banklist ?? res?.bankList ?? res)),
+      switchMap(banks => {
+        const bank = banks.find(item => item.isPrimary) || banks[0];
+        if (!bank) return of(null);
+        return this.http.get<any>(this.accountsUrl('ViewBankInformation'), {
+          headers: this.headers(), params: params.set('precordid', String(bank.id))
+        }).pipe(
+          catchError(() => of(null)),
+          map(res => {
+            const info = Array.isArray(res) ? res[0] : res;
+            return {
+              bankName: this.readString(info, ['pBankname', 'pbankname']) || bank.label,
+              branchName: this.readString(info, ['pBankbranch', 'pbankbranch']) || bank.branchName || '',
+              accountNo: this.readString(info, ['pAccountnumber', 'paccountnumber']) || bank.accountNumber || '',
+              ifscCode: this.readString(info, ['pIfsccode', 'pifsccode'])
+            };
+          })
+        );
+      }),
+      catchError(() => of(null))
+    );
+  }
+
   savePaymentVoucher(payload: {
     voucherType: 'payment' | 'receipt';
     voucherDate?: string;
@@ -386,6 +524,7 @@ export class PaymentsService {
     tcsPercentage?: number | null;
     allocations: { invoiceType: string; invoiceId: number; invoiceNumber?: string; allocatedAmount: number }[];
     modes: { modeKey: string; amount: number; refJson?: Record<string, string> }[];
+    advances?: { sourceNo: string; accountId?: number; amount: number }[];
   }): Observable<ApiResponse<any>> {
     return this.http.post<ApiResponse<any>>(this.url('vouchers'), payload, { headers: this.headers() }).pipe(
       map(res => ({ ...res, data: res.data ? this.normVoucher(res.data) : undefined }))

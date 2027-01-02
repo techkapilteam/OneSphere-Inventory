@@ -1,0 +1,10 @@
+/* Meter Types (Lease setup). The shared inventory styles do the layout; only screen specifics here. */
+
+.lease-row-editing td {
+  background: var(--erp-row-selected-bg, rgba(59, 130, 246, 0.08));
+}
+
+.inventory-field-hint {
+  display: block;
+  margin-top: 4px;
+}

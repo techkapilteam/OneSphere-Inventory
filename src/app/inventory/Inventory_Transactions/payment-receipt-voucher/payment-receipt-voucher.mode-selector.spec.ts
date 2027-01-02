@@ -23,7 +23,7 @@ describe('PaymentReceiptVoucherComponent — mode-of-payment integration (item 1
   let bankDetailsCalls: any[];
 
   function setUpParty(): void {
-    (component as any).selectedPartyId.set(1);
+    (component as any).selectedPartyIds.set([1]);
     (component as any).parties.set([{ id: 1, vendor_name: 'Acme Supplies' } as any]);
   }
 
@@ -33,9 +33,12 @@ describe('PaymentReceiptVoucherComponent — mode-of-payment integration (item 1
     const paymentsServiceStub: Partial<PaymentsService> = {
       getPaymentVouchers: () => of({ success: true, data: [] }) as any,
       getOutstandingInvoices: () => of({ success: true, data: [] }) as any,
+      getPartyLedgerBalance: () => of({ success: true, data: 0 }) as any,
       getTdsCodes: () => of({ success: true, data: [] }) as any,
       getVendorFyPurchaseSummary: () => of({ success: true, data: null }) as any,
       getAvailableNotes: () => of({ success: true, data: [] }) as any,
+      getCustomerAdvances: () => of({ success: true, data: [] }) as any,
+      getVendorAdvances: () => of({ success: true, data: [] }) as any,
       getPaymentVoucherAccountSetup: () => of({ banks: [], depositBanks: [], onlinePaymentTypes: [] }) as any,
       getPaymentVoucherBankDetails: (bankId: any) => { bankDetailsCalls.push(bankId); return of({ chequeNumbers: [{ id: '501', label: '501', bookId: 1 }], upiNames: [] }) as any; },
       savePaymentVoucher: (payload: any) => { savePayload = payload; return of({ success: true, data: { voucher_number: 'PV-EL-26-00001' } }) as any; }
@@ -247,7 +250,7 @@ describe('PaymentReceiptVoucherComponent — mode-of-payment integration (item 1
 
   it('save() accepts a Receipt-against-SI Cash mode row up to Rs 199,000', () => {
     (component as any).mode.set('receipt');
-    (component as any).selectedPartyId.set(2);
+    (component as any).selectedPartyIds.set([2]);
     (component as any).parties.set([{ id: 2, customer_name: 'Retail Customer' } as any]);
     (component as any).quickAmount.set(199000);
     component.addMode();
