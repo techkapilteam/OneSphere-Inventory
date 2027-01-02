@@ -10,7 +10,8 @@ import { LeaseService } from '../shared/lease.service';
 import {
   LEASE_DUE_STATE_LABELS, LeaseBill, LeaseBillPreview, LeaseDueRow, LeaseGenerateResult
 } from '../shared/lease.models';
-
+import { InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
+import { LeaseExportMode, exportLeaseList, leaseFileDate, leaseMoney } from '../shared/lease-list-export';
 /** What the user chose for one due contract. */
 interface LbRow {
   selected: boolean;
@@ -45,6 +46,7 @@ export class InventoryLeaseBillComponent implements OnInit {
   readonly today = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
 
   private readonly api = inject(LeaseService);
+  private readonly exportService = inject(InventoryExportService);
   private readonly toast = createInventoryToast();
 
   // ── header ────────────────────────────────────────────────────────────────
@@ -77,6 +79,8 @@ export class InventoryLeaseBillComponent implements OnInit {
   // ── history ───────────────────────────────────────────────────────────────
   readonly bills = signal<LeaseBill[]>([]);
   readonly openBills = signal<Record<number, boolean>>({});
+    /** Billing History row clicked: Print / PDF / Excel then give that bill. */
+  readonly selectedBillId = signal<number | null>(null);
 
   /** Lease Settings: invoices are posted at once ("posted") or left as drafts ("draft"). */
   readonly postDirectly = signal(false);
@@ -107,10 +111,83 @@ export class InventoryLeaseBillComponent implements OnInit {
   }
 
   loadBills(): void {
+    this.selectedBillId.set(null);
     this.api.getBills({ customerId: this.customerId() ?? undefined }).subscribe({
       next: res => this.bills.set(res.data ?? []),
       error: err => this.fail(err)
     });
+  }
+    selectBill(b: LeaseBill, event: MouseEvent): void {
+    if ((event.target as HTMLElement).closest('button, a, input, select, ng-select')) return;
+    this.selectedBillId.set(this.selectedBillId() === b.id ? null : b.id);
+  }
+
+  /** One lease bill: its period, invoice and the charge lines (rent, usage) with GST. */
+  private exportBill(b: LeaseBill, mode: LeaseExportMode): void {
+    exportLeaseList(this.exportService, mode, {
+      title: `Lease Bill - ${b.contractNo} (${this.date(b.periodFrom)} to ${this.date(b.periodTo)})`,
+      orientation: 'portrait',
+      fields: [
+        ['Contract', b.contractNo ?? ''],
+        ['Period', `${this.date(b.periodFrom)} to ${this.date(b.periodTo)}`],
+        ['Customer', b.customerName ?? ''],
+        ['Place of Supply', b.placeOfSupply || '-'],
+        ['Invoice', b.invoiceNumber ? `${b.invoiceNumber}${b.invoiceStatus ? ' (' + b.invoiceStatus + ')' : ''}` : 'No invoice'],
+        ['Bill Status', this.billStatusLabel(b.status)]
+      ],
+      columns: ['#', 'Charge Item', 'Description', 'Qty', 'Rate', 'Amount', 'GST %', 'GST', 'Total'],
+      rows: (b.lines ?? []).map((l, i) => [
+        String(i + 1),
+        l.productName ?? '',
+        l.description ?? '',
+        String(l.qty ?? ''),
+        String(l.rate ?? ''),
+        leaseMoney(l.amount),
+        String(l.gstRate ?? 0),
+        leaseMoney(l.taxAmount),
+        leaseMoney(Number(l.amount ?? 0) + Number(l.taxAmount ?? 0))
+      ]),
+      summary: [
+        ['Before GST', leaseMoney(b.totalAmount)],
+        ['GST', leaseMoney(b.taxAmount)],
+        ['Total', leaseMoney(b.invoiceTotal)]
+      ],
+      fileName: `Lease_Bill_${b.contractNo}_${b.periodFrom}`
+    }) || this.toast.error('This bill has no lines.');
+  }
+   /** Print / PDF / Excel: the selected bill, or else the Billing History shown (customer filter applied). */
+  exportBills(mode: LeaseExportMode): void {
+    const picked = this.bills().find(b => b.id === this.selectedBillId());
+    if (picked) { this.exportBill(picked, mode); return; }
+    const list = this.bills();
+    const live = list.filter(b => b.status !== 'released');
+    const customer = this.customerOptions().find(c => c.id === this.customerId())?.name;
+    const ok = exportLeaseList(this.exportService, mode, {
+      title: 'Lease Billing History',
+      orientation: 'landscape',
+      fields: [['Customer', customer || 'All customers']],
+      columns: ['#', 'Contract', 'Customer', 'Period', 'Before GST', 'GST', 'Total', 'Invoice', 'Invoice Status', 'Bill'],
+      rows: list.map((b, i) => [
+        String(i + 1),
+        b.contractNo ?? '',
+        b.customerName ?? '',
+        `${this.date(b.periodFrom)} to ${this.date(b.periodTo)}`,
+        leaseMoney(b.totalAmount),
+        leaseMoney(b.taxAmount),
+        leaseMoney(b.invoiceTotal),
+        b.invoiceNumber || '-',
+        b.invoiceStatus ? b.invoiceStatus.charAt(0).toUpperCase() + b.invoiceStatus.slice(1) : '-',
+        this.billStatusLabel(b.status)
+      ]),
+      summary: [
+        ['Bills (not released)', String(live.length)],
+        ['Before GST', leaseMoney(live.reduce((s, b) => s + Number(b.totalAmount ?? 0), 0))],
+        ['GST', leaseMoney(live.reduce((s, b) => s + Number(b.taxAmount ?? 0), 0))],
+        ['Total', leaseMoney(live.reduce((s, b) => s + Number(b.invoiceTotal ?? 0), 0))]
+      ],
+      fileName: `Lease_Billing_History_${leaseFileDate()}`
+    });
+    if (!ok) this.toast.error('No bills to export.');
   }
 
   setCustomer(id: number | null): void {
@@ -156,11 +233,17 @@ export class InventoryLeaseBillComponent implements OnInit {
     return r.preview ? (r.preview.taxTotal ?? 0) : (toIso(r.billTo) === d.periodTo ? (d.taxTotal ?? 0) : 0);
   }
 
-  canSelect(d: LeaseDueRow): boolean {
+    canSelect(d: LeaseDueRow): boolean {
     const r = this.row(d);
     if (!r.billTo || d.state === 'ended') return false;
-    if (r.preview) return r.preview.lines.length > 0;
-    return d.state === 'ready' || d.state === 'check';
+    if (r.preview) return true;   // lines to bill, or an empty period to close (369)
+    return d.state === 'ready' || d.state === 'check' || d.state === 'nothing';
+  }
+
+  /** Nothing to charge in this period (e.g. meter-only contract, no reading in it). */
+  isNothing(d: LeaseDueRow): boolean {
+    const r = this.row(d);
+    return r.preview ? r.preview.lines.length === 0 : d.state === 'nothing';
   }
 
   setBillTo(d: LeaseDueRow, value: Date | null): void {
@@ -193,7 +276,7 @@ export class InventoryLeaseBillComponent implements OnInit {
 
   selectAllReady(): void {
     const next = { ...this.rows() };
-    for (const d of this.visibleDue()) if (this.canSelect(d)) next[d.contractId] = { ...this.row(d), selected: true };
+        for (const d of this.visibleDue()) if (this.canSelect(d) && !this.isNothing(d)) next[d.contractId] = { ...this.row(d), selected: true };
     this.rows.set(next);
   }
 
@@ -204,15 +287,18 @@ export class InventoryLeaseBillComponent implements OnInit {
     if (!this.invoiceDate()) { this.toast.error('Enter the invoice date.'); return; }
     const total = this.selectedTotal().toFixed(2);
     const grand = this.selectedGrand().toFixed(2);
+    const empty = chosen.filter(d => this.isNothing(d)).length;
     const how = this.postDirectly() ? 'and POST the Sales Invoice(s) (accounts entries are made now)' : 'as DRAFT Sales Invoice(s)';
-    if (!window.confirm(`Create ${chosen.length} lease bill(s): ₹${total} + GST = ₹${grand}, ${how}?`)) return;
+    const emptyNote = empty ? `\n\n${empty} period(s) with nothing to bill will be closed without an invoice.` : '';
+    if (!window.confirm(`Create ${chosen.length} lease bill(s): ₹${total} + GST = ₹${grand}, ${how}?${emptyNote}`)) return;
     this.generating.set(true);
     this.results.set([]);
     this.api.generateBills({
       mode: this.mode(),
       invoiceDate: toIso(this.invoiceDate()),
       remarks: this.remarks().trim() || null,
-      contracts: chosen.map(d => ({ contractId: d.contractId, periodTo: toIso(this.row(d).billTo), expectedTotal: this.amount(d) }))
+      contracts: chosen.map(d => ({ contractId: d.contractId, periodTo: toIso(this.row(d).billTo), expectedTotal: this.amount(d),
+                                     confirmNothing: this.isNothing(d) }))
     }).subscribe({
       next: res => {
         this.generating.set(false);
@@ -226,6 +312,10 @@ export class InventoryLeaseBillComponent implements OnInit {
       },
       error: err => { this.generating.set(false); this.fail(err); }
     });
+  }
+
+    billStatusLabel(status: string): string {
+    return ({ created: 'Created', invoiced: 'Invoice made', released: 'Released' } as Record<string, string>)[status] ?? status;
   }
 
   // ── history ───────────────────────────────────────────────────────────────

@@ -159,6 +159,9 @@
                         <option value="billed">Billed</option>
                         <option value="void">Void</option>
                     </select>
+                    <button type="button" class="erp-btn btn-white btn-sm" title="Print" (click)="exportHistory('Print')"><i class="pi pi-print"></i></button>
+                    <button type="button" class="erp-btn btn-white btn-sm" title="Export PDF" (click)="exportHistory('Pdf')"><i class="pi pi-file-pdf"></i></button>
+                    <button type="button" class="erp-btn btn-white btn-sm" title="Export Excel" (click)="exportHistory('Excel')"><i class="pi pi-file-excel"></i></button>
                 </div>
             </div>
             <div class="tbl-wrap">

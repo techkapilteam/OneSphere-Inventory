@@ -32,12 +32,18 @@
             [ngModel]="transportMode()" (ngModelChange)="transportMode.set($event)" placeholder="Mode"></ng-select>
         </div>
         <div class="erp-form-group">
-          <label class="erp-label">Vehicle No</label>
-          <input class="erp-input" type="text" maxlength="30" [ngModel]="vehicleNo()" (ngModelChange)="vehicleNo.set($event)" placeholder="TS09AB1234" />
+          <label class="erp-label">{{ transportRefLabel(transportMode()) }}</label>
+          <input class="erp-input" type="text" maxlength="30" [ngModel]="vehicleNo()" (ngModelChange)="vehicleNo.set($event)"
+            [placeholder]="transportMode() === 'Air' ? 'e.g. AWB 098-12345675' : 'TS09AB1234'" />
         </div>
         <div class="erp-form-group" style="grid-column: 1 / -1">
           <label class="erp-label">Remarks</label>
           <input class="erp-input" type="text" [ngModel]="remarks()" (ngModelChange)="remarks.set($event)" />
+        </div>
+        <div class="erp-form-group" style="grid-column: 1 / -1">
+          <label class="erp-label">Terms &amp; Conditions <small class="inventory-field-hint">(printed on the challan)</small></label>
+          <textarea class="erp-input" rows="3" maxlength="4000" [ngModel]="terms()" (ngModelChange)="terms.set($event)"
+            [placeholder]="mode() === 'handover' ? 'Set a default in Lease Settings' : 'Optional'"></textarea>
         </div>
       </div>
 
@@ -70,6 +76,7 @@
                   <th style="min-width:240px">{{ mode() === 'handover' ? 'Meter at handover (optional)' : 'Closing meter reading *' }}</th>
                   <th style="min-width:160px">Condition</th>
                   @if (mode() === 'return') { <th style="min-width:150px">Back as</th> }
+                  <th style="min-width:170px">Photos <small class="inventory-field-hint">(up to 5)</small></th>
                   <th style="width:110px">Status</th>
                 </tr>
               </thead>
@@ -118,10 +125,26 @@
                         </select>
                       </td>
                     }
+                    <td>
+                      <div class="lm-photos">
+                        @for (p of r.photos; track p.url; let i = $index) {
+                          <span class="lm-photo" [title]="p.file.name">
+                            <img [src]="p.url" [alt]="p.file.name" (click)="openPhoto(p.url)" />
+                            <button type="button" title="Remove" (click)="removePhoto(a, i)"><i class="pi pi-times"></i></button>
+                          </span>
+                        }
+                        @if (r.photos.length < maxPhotos) {
+                          <label class="lm-photo-add" title="Add photos (JPG / PNG / WEBP)">
+                            <input type="file" multiple accept=".jpg,.jpeg,.png,.webp" (change)="pickPhotos(a, $event)" />
+                            <i class="pi pi-camera"></i>
+                          </label>
+                        }
+                      </div>
+                    </td>
                     <td><span class="erp-badge" [ngClass]="statusClass(a.status)">{{ statusLabels[a.status || 'planned'] }}</span></td>
                   </tr>
                 } @empty {
-                  <tr><td [attr.colspan]="mode() === 'return' ? 9 : 7" class="text-center">
+                  <tr><td [attr.colspan]="mode() === 'return' ? 10 : 8" class="text-center">
                     {{ mode() === 'handover' ? 'No assets waiting to be handed over on this contract.' : 'No assets of this contract are on lease.' }}
                   </td></tr>
                 }
@@ -153,7 +176,7 @@
         <div class="tbl-wrap">
           <table class="erp-table compact">
             <thead>
-              <tr><th class="text-center" style="width:110px">Actions</th><th>No</th><th>Date</th><th>Type</th><th>Assets</th><th>Vehicle</th><th>Status</th></tr>
+              <tr><th class="text-center" style="width:180px">Actions</th><th>No</th><th>Date</th><th>Type</th><th>Assets</th><th>Vehicle</th><th>Status</th></tr>
             </thead>
             <tbody>
               @for (m of movements(); track m.id) {
@@ -161,6 +184,8 @@
                   <td class="text-center">
                     <div class="inventory-row-actions">
                       <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Print" (click)="print(m)"><i class="pi pi-print"></i></button>
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="PDF" (click)="print(m, 'Pdf')"><i class="pi pi-file-pdf"></i></button>
+                      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Photos" (click)="photosOf.set(m)"><i class="pi pi-camera"></i></button>
                       <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Cancel" [disabled]="m.status === 'cancelled'"
                         (click)="cancelMovement(m)"><i class="pi pi-ban"></i></button>
                     </div>
@@ -179,6 +204,10 @@
           </table>
         </div>
       </section>
+    }
+    @if (photosOf(); as pm) {
+      <app-lease-movement-photos [movementId]="pm.id" [movementNo]="pm.movementNo"
+        [editable]="pm.status !== 'cancelled'" (closed)="photosOf.set(null)"></app-lease-movement-photos>
     }
   </div>
 </div>

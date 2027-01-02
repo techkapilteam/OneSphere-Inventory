@@ -109,6 +109,9 @@
         <ng-select class="erp-ng-select inventory-ng-select" [items]="statusOptions" bindLabel="label" bindValue="id" [searchable]="false"
           [clearable]="true" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); loadList()" placeholder="All statuses"></ng-select>
         <button type="button" class="erp-btn btn-white btn-sm" (click)="loadList()"><i class="pi pi-search"></i> Search</button>
+        <button type="button" class="erp-btn btn-white btn-sm" [title]="selectedId() ? 'Print selected conversion' : 'Print list'" (click)="exportList('Print')"><i class="pi pi-print"></i></button>
+        <button type="button" class="erp-btn btn-white btn-sm" [title]="selectedId() ? 'PDF of selected conversion' : 'PDF of list'" (click)="exportList('Pdf')"><i class="pi pi-file-pdf"></i></button>
+        <button type="button" class="erp-btn btn-white btn-sm" [title]="selectedId() ? 'Excel of selected conversion' : 'Excel of list'" (click)="exportList('Excel')"><i class="pi pi-file-excel"></i></button>
       </div>
 
       <div class="tbl-wrap">
@@ -122,7 +125,8 @@
           </thead>
           <tbody>
             @for (r of rows(); track r.id) {
-              <tr [class.rac-cancelled]="r.status === 'cancelled'">
+              <tr [class.rac-cancelled]="r.status === 'cancelled'" [class.lease-row-selected]="selectedId() === r.id"
+                  (click)="select(r, $event)" style="cursor:pointer">
                 <td class="text-center">
                   <div class="inventory-row-actions">
                     <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Details" (click)="toggle(r)">

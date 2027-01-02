@@ -1,0 +1,80 @@
+<div class="lca-box" [class.is-missing]="(required() && showMissing()) && !hasAny()">
+  @if (!readonly()) {
+  <div class="lca-toolbar">
+    <label class="lca-picker" [class.is-disabled]="busy() || attachments().length + pendingFiles().length >= maxFiles"
+      title="PDF / JPG / PNG, up to 10 MB each, max 5 files">
+      <input type="file" multiple [attr.accept]="acceptAttr"
+        [disabled]="busy() || attachments().length + pendingFiles().length >= maxFiles" (change)="onFileSelected($event)" />
+      <i [class]="busy() ? 'pi pi-spin pi-spinner' : 'pi pi-paperclip'"></i>
+      <span>{{ busy() ? 'Uploading' : 'Attach' }}</span>
+    </label>
+    <span class="lca-state">
+      @if (loading()) { <i class="pi pi-spin pi-spinner"></i> Loading }
+      @else { {{ attachments().length }} saved{{ pendingFiles().length ? ' · ' + pendingFiles().length + ' to save' : '' }} }
+    </span>
+  </div>
+  }
+
+  @if ((required() && showMissing()) && !hasAny()) {
+  <div class="inventory-error-msg" style="margin-top:6px">Attach the signed contract file before activating.</div>
+  }
+  @if (error()) {
+  <div class="inventory-error-msg" style="margin-top:6px">{{ error() }}</div>
+  }
+
+  @for (a of attachments(); track a.id) {
+  <div class="lca-row">
+    <button type="button" class="lca-name" [title]="'Open ' + a.fileName" (click)="previewSaved(a)">
+      <i class="pi pi-file"></i> {{ a.fileName }}
+    </button>
+    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Open" (click)="previewSaved(a)"><i class="pi pi-eye"></i></button>
+    @if (!readonly()) {
+    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove" [disabled]="deletingId() === a.id"
+      (click)="remove(a)"><i [class]="deletingId() === a.id ? 'pi pi-spin pi-spinner' : 'pi pi-trash'"></i></button>
+    }
+  </div>
+  }
+
+  @for (f of pendingFiles(); track f; let i = $index) {
+  <div class="lca-row">
+    <button type="button" class="lca-name lca-pending" [title]="'Check ' + f.name" (click)="previewPending(f)">
+      <i class="pi pi-file"></i> {{ pendingLabel(i) }}
+    </button>
+    <span class="lca-tag">not saved</span>
+    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Open to check" (click)="previewPending(f)"><i class="pi pi-eye"></i></button>
+    <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Remove" [disabled]="busy()"
+      (click)="removePending(i)"><i class="pi pi-times"></i></button>
+  </div>
+  }
+
+  @if (!loading() && !hasAny()) {
+  <div class="lca-empty" style="margin-top:6px">{{ readonly() ? 'No contract file.' : 'Attach the signed contract PDF, open it to check, then save.' }}</div>
+  }
+</div>
+
+@if (previewOpen()) {
+<div class="inventory-modal-backdrop" (click)="closePreview()">
+  <div class="inventory-modal lca-modal" (click)="$event.stopPropagation()">
+    <div class="inventory-modal-header">
+      <h3>{{ previewName() }}</h3>
+      <span style="display:flex; gap:6px;">
+        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Download" (click)="downloadPreview()"><i class="pi pi-download"></i></button>
+        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close" (click)="closePreview()"><i class="pi pi-times"></i></button>
+      </span>
+    </div>
+    <div class="inventory-modal-body">
+      @if (previewLoading()) {
+      <p class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i> Loading...</p>
+      } @else if (previewError()) {
+      <div class="inventory-error-msg">{{ previewError() }}</div>
+      } @else if (previewKind() === 'pdf' && previewFrameUrl()) {
+      <iframe class="lca-frame" [src]="previewFrameUrl()" [title]="previewName()"></iframe>
+      } @else if (previewKind() === 'image' && previewImgUrl()) {
+      <img class="lca-img" [src]="previewImgUrl()" [alt]="previewName()" />
+      } @else {
+      <p class="inventory-field-hint">No preview for this file type. Use Download.</p>
+      }
+    </div>
+  </div>
+</div>
+}

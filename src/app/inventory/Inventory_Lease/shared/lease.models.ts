@@ -19,6 +19,7 @@ export interface LeaseSettings {
   billAfterExpiry: boolean;
   contractPrefix: string;
   challanPrefix: string;
+  challanTerms?: string | null;
 }
 
 export const DEFAULT_LEASE_SETTINGS: LeaseSettings = {
@@ -27,7 +28,8 @@ export const DEFAULT_LEASE_SETTINGS: LeaseSettings = {
   invoiceStatus: 'draft',
   billAfterExpiry: false,
   contractPrefix: 'LC',
-  challanPrefix: 'LDC'
+  challanPrefix: 'LDC',
+  challanTerms: null
 };
 
 // ── meters (359: a meter is a metered service of Product Master) ─────────────
@@ -113,6 +115,7 @@ export interface LeaseContract {
   billingMode: LeaseBillingMode;
   securityDeposit: number;
   escalationPct: number;
+  escalationEveryYears: number;
   pooledFreeUnits: boolean;
   minChargeScope: 'meter' | 'contract';
   contractMinCharge: number;
@@ -135,6 +138,19 @@ export interface LeaseContract {
   suspensions: LeaseSuspension[];
 }
 
+/** 367: one file of a lease contract. */
+export interface LeaseAttachment {
+  id: number;
+  docId: number;
+  seqNo?: number | null;
+  fileKey: string;
+  fileName: string;
+  contentType?: string | null;
+  fileSizeBytes?: number | null;
+  uploadedBy?: number | null;
+  createdAt?: string | null;
+}
+
 export interface LeaseContractRequest {
   customerId: number | null;
   startDate: string | null;
@@ -143,6 +159,7 @@ export interface LeaseContractRequest {
   billingMode: LeaseBillingMode;
   securityDeposit: number;
   escalationPct: number;
+  escalationEveryYears: number;
   pooledFreeUnits: boolean;
   minChargeScope: 'meter' | 'contract';
   contractMinCharge: number;
@@ -155,6 +172,7 @@ export interface LeaseContractRequest {
 export interface LeaseRenewRequest {
   endDate: string | null;
   escalationPct?: number | null;
+  escalationEveryYears?: number | null;
   securityDeposit?: number | null;
   remarks?: string | null;
   assets: { leaseAssetId: number; rentAmount: number }[];
@@ -307,6 +325,7 @@ export interface LeaseMovementRequest {
   transportMode?: string | null;
   vehicleNo?: string | null;
   remarks?: string | null;
+  terms?: string | null;
   items: LeaseMovementItemRequest[];
 }
 
@@ -322,7 +341,8 @@ export interface LeaseMovementItem {
   condition: string | null;
   outcome: LeaseReturnOutcome | null;
   site: string | null;
-  unitCost: number;
+  hsnCode?: string | null;
+  unitCost?: number | null;
   /** Raw JSON as stored: [{ lease_meter_id, reading_value }]. */
   closingReadings: { lease_meter_id: number; reading_value: number }[] | null;
   openingReadings: { lease_meter_id: number; reading_value: number }[] | null;
@@ -335,6 +355,8 @@ export interface LeaseMovement {
   movementType: LeaseMovementType;
   contractId: number;
   contractNo: string | null;
+  contractStartDate?: string | null;
+  contractEndDate?: string | null;
   customerId: number | null;
   customerName: string | null;
   customerGstin: string | null;
@@ -347,7 +369,18 @@ export interface LeaseMovement {
   status: 'posted' | 'cancelled';
   createdAt: string | null;
   cancelledAt: string | null;
+  terms?: string | null;
   items: LeaseMovementItem[];
+}
+/** 369: the photos of one asset on a challan / return note. */
+export interface LeaseMovementPhotoGroup {
+  movementItemId: number;
+  sno: number;
+  leaseAssetId: number;
+  productName?: string | null;
+  serialNo?: string | null;
+  assetRef?: string | null;
+  photos: LeaseAttachment[];
 }
 
 export const LEASE_TRANSPORT_OPTIONS = ['Road', 'Hand Delivery', 'Courier', 'Rail', 'Air'];
@@ -504,7 +537,7 @@ export interface LeaseGenerateRequest {
   invoiceDate: string | null;
   dueDate?: string | null;
   remarks?: string | null;
-  contracts: { contractId: number; periodTo: string | null; expectedTotal: number | null }[];
+    contracts: { contractId: number; periodTo: string | null; expectedTotal: number | null; confirmNothing?: boolean }[];
 }
 
 export interface LeaseGenerateResult {

@@ -1,0 +1,56 @@
+<div class="inventory-modal-backdrop" (click)="close()">
+  <div class="inventory-modal lmp-modal" (click)="$event.stopPropagation()">
+    <div class="inventory-modal-header">
+      <h3><i class="pi pi-camera"></i> Photos · {{ movementNo() }}</h3>
+      <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Close" (click)="close()"><i class="pi pi-times"></i></button>
+    </div>
+    <div class="inventory-modal-body">
+      @if (error()) { <div class="inventory-error-msg" style="margin-bottom:8px">{{ error() }}</div> }
+
+      @if (big(); as b) {
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <button type="button" class="erp-btn btn-white btn-sm" (click)="big.set(null)"><i class="pi pi-arrow-left"></i> Back</button>
+          <strong>{{ b.name }}</strong>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Download" (click)="download()"><i class="pi pi-download"></i></button>
+        </div>
+        <img class="lmp-big" [src]="b.url" [alt]="b.name" />
+      } @else if (loading()) {
+        <p class="inventory-field-hint"><i class="pi pi-spin pi-spinner"></i> Loading...</p>
+      } @else {
+        @for (g of groups(); track g.movementItemId) {
+          <div class="lmp-asset">
+            <div class="lmp-asset-hdr">
+              <strong>{{ assetLabel(g) }}</strong>
+              @if (editable()) {
+                <label class="lmp-picker" [class.is-disabled]="busyItem() !== null || g.photos.length >= maxPerAsset"
+                  title="JPG / PNG / WEBP, up to 10 MB each, 5 per asset">
+                  <input type="file" multiple [attr.accept]="acceptAttr" (change)="onPick(g, $event)"
+                    [disabled]="busyItem() !== null || g.photos.length >= maxPerAsset" />
+                  <i [class]="busyItem() === g.movementItemId ? 'pi pi-spin pi-spinner' : 'pi pi-camera'"></i>
+                  {{ busyItem() === g.movementItemId ? 'Uploading' : 'Add photos' }} ({{ g.photos.length }}/{{ maxPerAsset }})
+                </label>
+              } @else {
+                <span class="inventory-field-hint">{{ g.photos.length }} photo(s)</span>
+              }
+            </div>
+            <div class="lmp-strip">
+              @for (p of g.photos; track p.id) {
+                <div class="lmp-thumb" [title]="p.fileName" (click)="open(p)">
+                  @if (thumbs()[p.id]; as t) { <img [src]="t" [alt]="p.fileName" /> }
+                  @else { <i class="pi pi-image" style="font-size:22px; color:#94a3b8"></i> }
+                  @if (editable()) {
+                    <button type="button" class="lmp-del" title="Remove" (click)="remove(g, p, $event)"><i class="pi pi-trash"></i></button>
+                  }
+                </div>
+              } @empty {
+                <span class="inventory-field-hint">No photos.</span>
+              }
+            </div>
+          </div>
+        } @empty {
+          <p class="inventory-field-hint">No assets on this document.</p>
+        }
+      }
+    </div>
+  </div>
+</div>
