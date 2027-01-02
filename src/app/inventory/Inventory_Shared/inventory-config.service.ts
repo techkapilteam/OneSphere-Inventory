@@ -2261,6 +2261,14 @@ export class InventoryConfigService {
     );
   }
 
+  // Fails with 400 and the reason when another contact already has this mobile.
+  checkGlobalContactMobile(id: number, mobile: string): Observable<unknown> {
+    return this.http.get(this.masterUrl(`contacts/global/${id}/mobile-check`), {
+      headers: this.headers(),
+      params: new HttpParams().set('mobile', mobile)
+    });
+  }
+
   // Item 25: "+Add Global Contact" creates/updates directly in the real
   // global.tbl_mst_contact pool (via getGlobalContacts() above), not the
   // company-scoped inv_contacts saveContact() writes to — no id => create.

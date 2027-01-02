@@ -277,9 +277,7 @@
     } @else if (host.activeAddMaster() === 'Contact Person') {
     <!-- Item 25: saves into the real global.tbl_mst_contact pool via
                host.saveQuickContact() -> InventoryConfigService.saveGlobalContact(),
-               not the company-scoped inv_contacts. Contact Type dropped --
-               no matching column on that table (see saveQuickContact()'s
-               own comment). State dropped too -- the table only has a
+               not the company-scoped inv_contacts. State dropped -- the table only has a
                district_id FK, not a plain state column; a real District
                picker is out of scope for this popup. -->
     <div class="inventory-form-grid inventory-config-grid">
@@ -288,9 +286,16 @@
         <input class="erp-input" type="text" [ngModel]="host.quickAddName()"
           (ngModelChange)="host.onQuickAddNameChange($event)" placeholder="Person or business name" />
       </div>
-      <div class="erp-form-group"><label class="erp-label">Mobile</label>
-        <input class="erp-input" type="text" [ngModel]="host.formValues()['quickContactMobile']"
-          (ngModelChange)="host.collectFormField('quickContactMobile', $event)" placeholder="Enter mobile no" />
+      <div class="erp-form-group"><label class="erp-label">Contact Type</label>
+        <select class="erp-input" [ngModel]="host.formValues()['quickContactType'] || 'Business Entity'"
+          (ngModelChange)="host.collectFormField('quickContactType', $event)">
+          <option value="Business Entity">Business</option>
+          <option value="Individual">Individual</option>
+        </select>
+      </div>
+      <div class="erp-form-group"><label class="erp-label">Mobile <span class="text-danger">*</span></label>
+        <input class="erp-input" type="text" maxlength="10" [ngModel]="host.formValues()['quickContactMobile']"
+          (ngModelChange)="host.collectFormField('quickContactMobile', $event)" placeholder="10-digit mobile number" />
       </div>
       <div class="erp-form-group"><label class="erp-label">Email</label>
         <input class="erp-input" type="text" [ngModel]="host.formValues()['quickContactEmail']"

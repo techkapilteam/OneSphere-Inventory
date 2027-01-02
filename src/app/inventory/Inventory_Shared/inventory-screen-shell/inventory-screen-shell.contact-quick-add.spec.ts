@@ -42,7 +42,7 @@ describe('InventoryScreenShell — saveQuickContact() targets Global Contact (it
   // reason to flush -- only the specific global-contact request each test
   // cares about is asserted.
 
-  it('POSTs to the global contact route (not inv_contacts) with city/pincode, and no contact_type', () => {
+  it('POSTs to the global contact route (not inv_contacts) with city/pincode and contact_type', () => {
     (component as any).quickAddName.set('New Global Co');
     component.formValues.set({
       quickContactMobile: '9998887770', quickContactCity: 'Chennai', quickContactPincode: '600001'
@@ -54,14 +54,14 @@ describe('InventoryScreenShell — saveQuickContact() targets Global Contact (it
     expect(req.request.body.name).toBe('New Global Co');
     expect(req.request.body.city).toBe('Chennai');
     expect(req.request.body.pincode).toBe('600001');
-    expect(req.request.body.contact_type).toBeUndefined();
+    expect(req.request.body.contact_type).toBe('Business Entity');
     req.flush({ success: true, data: { id: 99, name: 'New Global Co', mobile: '9998887770' } });
   });
 
   it('routes a Contact-Person-Mapping-sourced save into selectedPartyContactPerson, not the primary picker', () => {
     (component as any).addMasterSourceFieldKey.set('contactPerson');
     (component as any).quickAddName.set('Mapped Person');
-    component.formValues.set({});
+    component.formValues.set({ quickContactMobile: '9998887770' });
 
     component.saveQuickContact();
 
@@ -76,7 +76,7 @@ describe('InventoryScreenShell — saveQuickContact() targets Global Contact (it
     component.openAddMaster('Vendor');
     component.openAddMaster('Contact Person');
     (component as any).quickAddName.set('Fresh Vendor Contact');
-    component.formValues.set({});
+    component.formValues.set({ quickContactMobile: '9998887770' });
 
     component.saveQuickContact();
 
@@ -90,7 +90,7 @@ describe('InventoryScreenShell — saveQuickContact() targets Global Contact (it
 
   it('tags the resulting GlobalContactOption as global_contact, not inv_contacts', () => {
     (component as any).quickAddName.set('Source Check Co');
-    component.formValues.set({});
+    component.formValues.set({ quickContactMobile: '9998887770' });
 
     component.saveQuickContact();
 
