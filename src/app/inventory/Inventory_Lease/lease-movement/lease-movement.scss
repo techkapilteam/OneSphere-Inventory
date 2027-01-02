@@ -31,3 +31,12 @@
 .inventory-field-hint {
   display: block;
 }
+
+.lm-photos { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.lm-photo { position: relative; width: 44px; height: 44px; border: 1px solid #cbd5e1; border-radius: 5px; overflow: hidden; }
+.lm-photo img { width: 100%; height: 100%; object-fit: cover; cursor: pointer; }
+.lm-photo button { position: absolute; top: 0; right: 0; border: 0; background: rgba(255,255,255,.85); color: #b91c1c;
+                   font-size: 9px; padding: 0 3px; cursor: pointer; }
+.lm-photo-add { width: 44px; height: 44px; border: 1px dashed #93c5fd; border-radius: 5px; display: flex; align-items: center;
+                justify-content: center; color: #1d4ed8; cursor: pointer; background: #fff; }
+.lm-photo-add input { display: none; }

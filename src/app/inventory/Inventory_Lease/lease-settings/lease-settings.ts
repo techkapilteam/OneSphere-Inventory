@@ -69,7 +69,8 @@ export class InventoryLeaseSettingsComponent implements OnInit {
       return;
     }
     this.settingsSaving.set(true);
-    this.api.saveSettings({ ...s, contractPrefix: s.contractPrefix.trim(), challanPrefix: s.challanPrefix.trim() }).subscribe({
+    this.api.saveSettings({ ...s, contractPrefix: s.contractPrefix.trim(), challanPrefix: s.challanPrefix.trim(),
+                            challanTerms: (s.challanTerms ?? '').trim() }).subscribe({
       next: res => {
         this.settingsSaving.set(false);
         this.settings.set({ ...DEFAULT_LEASE_SETTINGS, ...(res.data ?? {}) });

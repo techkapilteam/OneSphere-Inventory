@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit,ViewChild, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -13,7 +13,9 @@ import {
   LeaseBillingCycle, LeaseBillingMode, LeaseChargeItem, LeaseContract, LeaseContractListItem, LeaseContractRequest,
   LeaseMeter, LeaseRate, LeaseSlab, LeaseStatusAction, LeaseAmendment,LeaseAmendmentRequest,LEASE_DEPOSIT_TYPE_LABELS,LeaseDepositEntry,LeaseDepositType
 } from '../shared/lease.models';
-
+import { LeaseContractAttachmentsComponent } from './lease-contract-attachments.component';
+import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
+import { LeaseExportMode, exportLeaseList, leaseFileDate, leaseMoney } from '../shared/lease-list-export';
 /* Lease Contracts (v2). Extends the screen shell only for the shared customer picker, the quick-add
    popups and the guide panel; everything this screen adds is prefixed "lc" so it never clashes with
    (or overrides) a shell member. All state is in signals and updated immutably. */
@@ -25,12 +27,13 @@ interface LcHeader {
   billingMode: LeaseBillingMode;
   securityDeposit: number | null;
   escalationPct: number | null;
+  escalationEveryYears: number | null;
   remarks: string;
 }
 
 const BLANK_HEADER = (): LcHeader => ({
   startDate: null, endDate: null, billingCycle: 'monthly', billingMode: 'arrears',
-  securityDeposit: 0, escalationPct: 0, remarks: ''
+  securityDeposit: 0, escalationPct: 0, escalationEveryYears: 1, remarks: ''
 });
 
 const blankRate = (): LeaseRate => ({ effectiveFrom: null, rate: null, freeQty: 0, minCharge: 0, slabs: [] });
@@ -67,6 +70,7 @@ interface LcRenewDialog {
   contract: LeaseContract;
   endDate: Date | null;
   escalationPct: number | null;
+  escalationEveryYears: number | null;
   securityDeposit: number | null;
   remarks: string;
   rents: { leaseAssetId: number; label: string; current: number; rent: number | null }[];
@@ -101,7 +105,7 @@ interface LcDepositDialog {
 @Component({
   selector: 'app-inventory-lease-contract',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgSelectModule, DatePickerModule, InventoryScreenShell, InventoryQuickAddModalComponent],
+  imports: [CommonModule, FormsModule, NgSelectModule, DatePickerModule, InventoryScreenShell, InventoryQuickAddModalComponent,LeaseContractAttachmentsComponent],
   templateUrl: './lease-contract.html',
   styleUrl: './lease-contract.scss'
 })
@@ -109,6 +113,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
   override readonly config = leaseContractConfig;
 
   private readonly lcApi = inject(LeaseService);
+  private readonly lcExport = inject(InventoryExportService);
   private readonly lcToast = createInventoryToast();
 
   readonly lcCycleOptions = LEASE_CYCLE_OPTIONS;
@@ -153,10 +158,15 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
   /** Rent item options per asset row (non-metered services). */
   readonly lcRentOptionsByRow = computed(() => this.lcAssets().map(a => this.lcRentOptions(a)));
 
+    /** 367: the contract file box in the form (not the read-only ones in the list). */
+  @ViewChild('lcFilesRef') private lcFiles?: LeaseContractAttachmentsComponent;
+
   // ── saved contracts ───────────────────────────────────────────────────────
   readonly lcContracts = signal<LeaseContractListItem[]>([]);
   readonly lcStatusFilter = signal('');
   readonly lcSearch = signal('');
+    /** The contract row clicked in the list: Print / PDF / Excel then give that contract (Sales / Procurement style). */
+  readonly lcSelectedId = signal<number | null>(null);
   readonly lcLoading = signal(false);
   readonly lcExpanded = signal<Record<number, LeaseContract | 'loading'>>({});
 
@@ -360,6 +370,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     this.lcHeader.set(BLANK_HEADER());
     this.lcAssets.set([]);
     this.lcOpenMeters.set(null);
+    this.lcFiles?.reset();
     this.lcOpenSlabs.set(null);
     this.collectFormField('customer', '');
     this.lcLoadLookups();
@@ -374,7 +385,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
         this.lcSelectCustomerById(c.customerId);
         this.lcHeader.set({
           startDate: fromIso(c.startDate), endDate: fromIso(c.endDate), billingCycle: c.billingCycle, billingMode: c.billingMode,
-          securityDeposit: c.securityDeposit, escalationPct: c.escalationPct, remarks: c.remarks ?? ''
+          securityDeposit: c.securityDeposit, escalationPct: c.escalationPct, escalationEveryYears: c.escalationEveryYears ?? 1, remarks: c.remarks ?? ''
         });
         this.lcAssets.set(c.assets.map(a => ({
           ...a,
@@ -394,6 +405,8 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     if (this.lcFullEdit()) {
       if (!this.lcCustomerId()) return 'Select the customer.';
       if (!h.startDate) return 'Enter the contract start date.';
+      const every = num(h.escalationEveryYears);
+      if (!Number.isInteger(every) || every < 1 || every > 10) return 'Escalation applies every 1 to 10 years.';
     }
     if (h.endDate && h.startDate && h.endDate < h.startDate) return 'End date cannot be before the start date.';
     const assets = this.lcAssets();
@@ -432,6 +445,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
       billingMode: h.billingMode,
       securityDeposit: num(h.securityDeposit),
       escalationPct: num(h.escalationPct),
+      escalationEveryYears: Math.trunc(num(h.escalationEveryYears)) || 1,
       pooledFreeUnits: edit?.pooledFreeUnits ?? false,
       minChargeScope: edit?.minChargeScope ?? 'meter',
       contractMinCharge: edit?.contractMinCharge ?? 0,
@@ -454,21 +468,46 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     };
   }
 
-  lcSave(activate: boolean): void {
+   lcSave(activate: boolean): void {
     const problem = this.lcValidate();
     if (problem) { this.lcToast.error(problem); return; }
+    const files = this.lcFiles;
+    if (files?.isBusy()) { this.lcToast.error('The contract file is still uploading. Please wait.'); return; }
     const edit = this.lcEditing();
+    // 367: a contract is activated only with its signed contract file
+    if (activate && (!edit || edit.status === 'draft') && files && !files.hasAny()) {
+      files.markMissing(true);
+      this.lcToast.error('Attach the signed contract file before activating.');
+      return;
+    }
     this.lcSaving.set(true);
     this.lcApi.saveContract(this.lcRequest(), edit?.id).subscribe({
       next: res => {
         const saved = res.data!;
-        if (activate && saved.status === 'draft') {
-          this.lcApi.setContractStatus(saved.id, 'activate').subscribe({
-            next: r2 => this.lcAfterSave(r2.data ?? saved, `Contract ${saved.contractNo} saved and activated.`),
-            error: err => { this.lcAfterSave(saved, `Contract ${saved.contractNo} saved as draft.`); this.lcFail(err); }
+        const finish = () => {
+          if (activate && saved.status === 'draft') {
+            this.lcApi.setContractStatus(saved.id, 'activate').subscribe({
+              next: r2 => this.lcAfterSave(r2.data ?? saved, `Contract ${saved.contractNo} saved and activated.`),
+              error: err => { this.lcAfterSave(saved, `Contract ${saved.contractNo} saved as draft.`); this.lcFail(err); }
+            });
+          } else {
+            this.lcAfterSave(saved, res.message || `Contract ${saved.contractNo} saved.`);
+          }
+        };
+        if (files?.hasPending()) {
+          files.uploadPending(saved.id).subscribe({
+            next: () => finish(),
+            error: (err:unknown) => {
+              // contract saved, a file did not upload: keep the form open on the saved contract to retry
+              this.lcSaving.set(false);
+              this.lcFail(err);
+              this.lcToast.error(`Contract ${saved.contractNo} saved, but the file did not upload. Click Update to try again.`);
+              this.lcLoadContracts();
+              this.lcEdit(saved.id);
+            }
           });
         } else {
-          this.lcAfterSave(saved, res.message || `Contract ${saved.contractNo} saved.`);
+          finish();
         }
       },
       error: err => { this.lcSaving.set(false); this.lcFail(err); }
@@ -485,6 +524,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
 
   // ── saved contracts ───────────────────────────────────────────────────────
   lcLoadContracts(): void {
+    this.lcSelectedId.set(null);
     this.lcLoading.set(true);
     this.lcApi.getContracts({ status: this.lcStatusFilter() || undefined }).subscribe({
       next: res => { this.lcLoading.set(false); this.lcContracts.set(res.data ?? []); },
@@ -492,6 +532,116 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     });
   }
 
+    /** Print / PDF / Excel of the contracts shown (status filter + search applied). */
+    /** Print / PDF / Excel: the selected contract, or else the contracts shown (status filter + search applied). */
+  lcExportList(mode: LeaseExportMode): void {
+    const selected = this.lcSelectedId();
+    if (selected && this.lcFilteredContracts().some(c => c.id === selected)) {
+      this.lcExportOne(selected, mode);
+      return;
+    }
+    const list = this.lcFilteredContracts();
+    const status = this.lcStatusFilter();
+    const ok = exportLeaseList(this.lcExport, mode, {
+      title: 'Lease Contracts',
+      orientation: 'landscape',
+      fields: [
+        ['Status', status ? (this.lcStatusLabels[status as keyof typeof this.lcStatusLabels] ?? status) : 'All'],
+        ['Search', this.lcSearch().trim() || '-']
+      ],
+      columns: ['#', 'Contract', 'Date', 'Customer', 'Leased Items', 'Period', 'Billing', 'Rent / cycle', 'Assets', 'Deposit held', 'Status'],
+      rows: list.map((c, i) => [
+        String(i + 1),
+        c.contractNo + (c.renewedFromNo ? `\nRenewal of ${c.renewedFromNo}` : ''),
+        this.lcDate(c.contractDate),
+        c.customerName ?? '',
+        c.leaseItems ?? '',
+        `${this.lcDate(c.startDate)} to ${c.endDate ? this.lcDate(c.endDate) : 'open'}`,
+        `${c.billingCycle} / ${c.billingMode}`,
+        leaseMoney(c.rentTotal),
+        `${c.onLeaseCount} / ${c.assetCount} on lease · ${c.meterCount} meters`,
+        leaseMoney(c.depositBalance),
+        this.lcStatusLabels[c.status] ?? c.status
+      ]),
+      summary: [
+        ['Contracts', String(list.length)],
+        ['Rent / cycle (total)', leaseMoney(list.reduce((s, c) => s + Number(c.rentTotal ?? 0), 0))]
+      ],
+      fileName: `Lease_Contracts_${leaseFileDate()}`
+    });
+    if (!ok) this.lcToast.error('No contracts to export.');
+  }
+
+  /** One contract as a document: details, assets with their meters and current rates. */
+  private lcExportOne(id: number, mode: LeaseExportMode): void {
+    const cached = this.lcExpanded()[id];
+    if (cached && cached !== 'loading') { this.lcExportContractDoc(cached, mode); return; }
+    this.lcApi.getContract(id).subscribe({
+      next: res => res.data ? this.lcExportContractDoc(res.data, mode) : this.lcToast.error('Contract not found.'),
+      error: err => this.lcFail(err)
+    });
+  }
+
+  private lcExportContractDoc(d: LeaseContract, mode: LeaseExportMode): void {
+    const today = toIso(new Date()) ?? '';
+    const qty = (v: number | null | undefined) => Number(v ?? 0).toLocaleString('en-IN');
+    const addr = d.customerAddress;
+    const address = [addr?.address, addr?.city, addr?.district, addr?.state, addr?.pincode].filter(Boolean).join(', ');
+    const every = Number(d.escalationEveryYears ?? 1) || 1;
+
+    // the rate in force today (else the first one), as "0.50 / Copies · free 100 · min 500" or its slabs
+    const rateText = (m: LeaseMeter): string => {
+      const rates = [...(m.rates ?? [])].sort((a, b) => String(a.effectiveFrom ?? '').localeCompare(String(b.effectiveFrom ?? '')));
+      const r = rates.filter(x => !x.effectiveFrom || x.effectiveFrom <= today).pop() ?? rates[0];
+      if (!r) return 'no rate';
+      const unit = m.unitName || 'unit';
+      const main = r.slabs?.length
+        ? r.slabs.map(s => `${qty(s.fromQty)}-${s.toQty === null || s.toQty === undefined ? 'above' : qty(s.toQty)} @ ${s.slabRate}`).join(', ')
+        : `${r.rate} / ${unit}`;
+      const extra = [Number(r.freeQty) ? `free ${qty(r.freeQty)}` : '', Number(r.minCharge) ? `min ${leaseMoney(r.minCharge)}` : '']
+        .filter(Boolean).join(' · ');
+      return main + (extra ? ` · ${extra}` : '');
+    };
+    const metersText = (a: LeaseAsset) => (a.meters ?? []).map(m =>
+      `${m.meterName ?? 'Meter'}: opening ${qty(m.openingReading)} · ${rateText(m)}`).join('\n') || '-';
+
+    const assets = d.assets ?? [];
+    const fields: Array<[string, string]> = [
+      ['Contract Date', this.lcDate(d.contractDate)],
+      ['Status', this.lcStatusLabels[d.status] ?? d.status],
+      ['Customer', d.customerName ?? ''],
+      ['Customer GSTIN', d.customerGstin || '-'],
+      ['Address', address || '-'],
+      ['Branch', d.branchName || '-'],
+      ['Period', `${this.lcDate(d.startDate)} to ${d.endDate ? this.lcDate(d.endDate) : 'open'}`],
+      ['Billing', `${d.billingCycle} / ${d.billingMode}`],
+      ['Escalation', Number(d.escalationPct) ? `${Number(d.escalationPct)}% every ${every === 1 ? 'year' : every + ' years'} (compound)` : 'None'],
+      ['Security Deposit', `Agreed ${leaseMoney(d.securityDeposit)} · Held ${leaseMoney(d.deposit?.balance)}`],
+      ...(d.renewedFromNo ? [['Renewal of', d.renewedFromNo] as [string, string]] : [])
+    ];
+
+    exportLeaseList(this.lcExport, mode, {
+      title: `Lease Contract - ${d.contractNo}`,
+      orientation: 'portrait',
+      fields,
+      columns: ['#', 'Asset', 'Serial / Asset No', 'Installation Site', 'Rent / cycle', 'Meters & Rates'],
+      rows: assets.map((a, i) => [
+        String(i + 1),
+        `${a.productName ?? ''}${a.rentProductName ? '\n(' + a.rentProductName + ')' : ''}`,
+        a.serialNo || a.assetRef || '-',
+        a.siteSameAsCustomer ? "Customer's address" : [a.siteAddress, a.siteCity, a.siteState].filter(Boolean).join(', '),
+        leaseMoney(a.rentAmount),
+        metersText(a)
+      ]),
+      summary: [
+        ['Assets', String(assets.length)],
+        ['Rent / cycle (total)', leaseMoney(assets.reduce((s, a) => s + Number(a.rentAmount ?? 0), 0))]
+      ],
+      notes: d.remarks || '',
+      notesLabel: 'Remarks',
+      fileName: `Lease_Contract_${d.contractNo}`
+    });
+  }
   lcToggleExpand(id: number): void {
     const cur = this.lcExpanded();
     if (cur[id]) {
@@ -503,6 +653,17 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
       next: res => this.lcExpanded.update(m => ({ ...m, [id]: res.data! })),
       error: err => { this.lcExpanded.update(m => { const n = { ...m }; delete n[id]; return n; }); this.lcFail(err); }
     });
+  }
+
+    /** Click a row to select it for Print / PDF / Excel; click again to clear. Buttons in the row don't select it. */
+  lcSelectRow(id: number, event: MouseEvent): void {
+    if ((event.target as HTMLElement).closest('button, a, input, select, ng-select')) return;
+    this.lcSelectedId.set(this.lcSelectedId() === id ? null : id);
+  }
+
+    /** Contract no of the selected row, for the toolbar badge. */
+  lcSelectedNo(): string {
+    return this.lcContracts().find(c => c.id === this.lcSelectedId())?.contractNo ?? '';
   }
 
   lcExpandedContract(id: number): LeaseContract | null {
@@ -621,13 +782,15 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
   }
 
   /** Next rent escalation (each contract anniversary), when the contract escalates. */
+   /** Next rent escalation (every N contract anniversaries), when the contract escalates. */
   lcNextEscalation(c: LeaseContract): string | null {
     if (!num(c.escalationPct)) return null;
     const start = fromIso(c.startDate);
     if (!start) return null;
+    const every = Math.max(1, Math.trunc(num(c.escalationEveryYears)) || 1);
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const next = new Date(start);
-    while (next <= today) next.setFullYear(next.getFullYear() + 1);
+    while (next <= today) next.setFullYear(next.getFullYear() + every);
     const end = fromIso(c.terminatedOn) ?? fromIso(c.endDate);
     return end && next > end ? null : this.lcDate(toIso(next));
   }
@@ -653,7 +816,7 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
         if (months <= 0) months = 12;
         const newEnd = new Date(next.getFullYear(), next.getMonth() + months, next.getDate() - 1);
         this.lcRenewDialog.set({
-          contract: d, endDate: newEnd, escalationPct: d.escalationPct, securityDeposit: d.securityDeposit, remarks: '',
+          contract: d, endDate: newEnd, escalationPct: d.escalationPct,escalationEveryYears: d.escalationEveryYears ?? 1, securityDeposit: d.securityDeposit, remarks: '',
           rents: onLease.map(a => ({
             leaseAssetId: a.id!, label: `${a.productName ?? ''} ${a.serialNo || a.assetRef || ''}`.trim(),
             current: num(a.rentAmount), rent: num(a.rentAmount)
@@ -688,10 +851,13 @@ export class InventoryLeaseContractComponent extends InventoryScreenShell implem
     if (d.endDate && start && d.endDate < start) { this.lcToast.error('The new end date cannot be before the renewal starts.'); return; }
     if (d.rents.some(r => num(r.rent) < 0)) { this.lcToast.error('Rent cannot be negative.'); return; }
     if (num(d.escalationPct) < 0 || num(d.escalationPct) > 100) { this.lcToast.error('Escalation is a percentage between 0 and 100.'); return; }
+    const renEvery = num(d.escalationEveryYears);
+    if (!Number.isInteger(renEvery) || renEvery < 1 || renEvery > 10) { this.lcToast.error('Escalation applies every 1 to 10 years.'); return; }
     this.lcPatchRenew({ saving: true });
     this.lcApi.renewContract(d.contract.id, {
       endDate: toIso(d.endDate),
       escalationPct: num(d.escalationPct),
+      escalationEveryYears: renEvery,
       securityDeposit: num(d.securityDeposit),
       remarks: d.remarks.trim() || null,
       assets: d.rents.map(r => ({ leaseAssetId: r.leaseAssetId, rentAmount: num(r.rent) }))

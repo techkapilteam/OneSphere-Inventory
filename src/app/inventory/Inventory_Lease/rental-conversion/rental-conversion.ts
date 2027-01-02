@@ -10,7 +10,8 @@ import { LeaseService } from '../shared/lease.service';
 import {
   RentalConversion, RentalConversionCategoryOption, RentalConversionDirection, RentalConversionProductOption, RentalConversionSerialOption
 } from '../shared/lease.models';
-
+import { InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
+import { LeaseExportMode, exportLeaseList, leaseFileDate, leaseMoney } from '../shared/lease-list-export';
 type Dir = 'to_lease' | 'own_use';
 
 function toIso(d: Date | null): string | null {
@@ -41,6 +42,7 @@ export class InventoryLeaseRentalConversionComponent implements OnInit {
   readonly today = new Date();
 
   private readonly api = inject(LeaseService);
+  private readonly exportService = inject(InventoryExportService);
   private readonly toast = createInventoryToast();
 
   // ── picker data (stable arrays for ng-select) ─────────────────────────────
@@ -87,6 +89,8 @@ export class InventoryLeaseRentalConversionComponent implements OnInit {
   readonly statusFilter = signal<string | null>(null);
   readonly statusOptions = [{ id: 'posted', label: 'Posted' }, { id: 'cancelled', label: 'Cancelled' }];
   readonly expandedId = signal<number | null>(null);
+    /** Conversion row clicked: Print / PDF / Excel then give that conversion. */
+  readonly selectedId = signal<number | null>(null);
 
   ngOnInit(): void {
     this.loadOptions();
@@ -189,11 +193,52 @@ export class InventoryLeaseRentalConversionComponent implements OnInit {
 
   // ── list ──────────────────────────────────────────────────────────────────
   loadList(): void {
+    this.selectedId.set(null);
     this.listLoading.set(true);
     this.api.getRentalConversions({ status: this.statusFilter(), search: this.search().trim() || null }).subscribe({
       next: res => { this.listLoading.set(false); this.rows.set(res.data ?? []); },
       error: err => { this.listLoading.set(false); this.fail(err); }
     });
+  }
+
+    select(r: RentalConversion, event: MouseEvent): void {
+    if ((event.target as HTMLElement).closest('button, a, input, select, ng-select')) return;
+    this.selectedId.set(this.selectedId() === r.id ? null : r.id);
+  }
+
+  
+    /** Conversions list as Print / PDF / Excel (search + status applied). Cancelled ones are listed but not totalled. */
+  exportList(mode: LeaseExportMode): void {
+    const list = this.rows();
+    const posted = list.filter(r => r.status !== 'cancelled');
+    const ok = exportLeaseList(this.exportService, mode, {
+      title: 'Lease Asset Conversions',
+      orientation: 'landscape',
+      fields: [
+        ['Status', this.statusOptions.find(s => s.id === this.statusFilter())?.label ?? 'All'],
+        ['Search', this.search().trim() || '-']
+      ],
+      columns: ['#', 'No', 'Date', 'Kind', 'From', 'To', 'Serials', 'Category', 'Cost', 'JV', 'Status'],
+      rows: list.map((r, i) => [
+        String(i + 1),
+        r.conversionNo,
+        this.date(r.conversionDate),
+        this.directionLabels[r.direction] || r.direction,
+        r.sourceProductName ?? '',
+        r.direction === 'reclass' ? '(same product)' : (r.rentalProductName ?? ''),
+        r.serialNos || '-',
+        r.faCategoryName || '-',
+        leaseMoney(r.totalCost),
+        [r.jvNo, r.cancelJvNo].filter(Boolean).join('\n') || '-',
+        r.status === 'cancelled' ? 'Cancelled' : 'Posted'
+      ]),
+      summary: [
+        ['Conversions (posted)', String(posted.length)],
+        ['Total Cost', leaseMoney(posted.reduce((s, r) => s + Number(r.totalCost ?? 0), 0))]
+      ],
+      fileName: `Lease_Asset_Conversions_${leaseFileDate()}`
+    });
+    if (!ok) this.toast.error('No conversions to export.');
   }
 
   toggle(r: RentalConversion): void {

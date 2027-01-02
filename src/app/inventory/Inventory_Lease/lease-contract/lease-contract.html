@@ -90,15 +90,28 @@
                             (ngModelChange)="lcSetHeader('securityDeposit', $event)" />
                     </div>
                     <div class="erp-form-group">
-                        <label class="erp-label">Rent Escalation % / year</label>
+                        <label class="erp-label">Rent Escalation %</label>
                         <input class="erp-input" type="number" min="0" max="100" step="0.01" [disabled]="!lcFullEdit()"
                             [ngModel]="lcHeader().escalationPct"
                             (ngModelChange)="lcSetHeader('escalationPct', $event)" />
+                    </div>
+                    <div class="erp-form-group">
+                        <label class="erp-label">Escalate every (years)</label>
+                        <input class="erp-input" type="number" min="1" max="10" step="1" [disabled]="!lcFullEdit()"
+                            [ngModel]="lcHeader().escalationEveryYears"
+                            (ngModelChange)="lcSetHeader('escalationEveryYears', $event)" />
+                        <small class="inventory-field-hint">1 = every year; 2 = every 2 years. Compound.</small>
                     </div>
                     <div class="erp-form-group" style="grid-column: 1 / -1">
                         <label class="erp-label">Remarks</label>
                         <input class="erp-input" type="text" [ngModel]="lcHeader().remarks"
                             (ngModelChange)="lcSetHeader('remarks', $event)" />
+                    </div>
+                    <div class="erp-form-group" style="grid-column: 1 / -1">
+                        <label class="erp-label">Contract File <span class="text-danger">*</span>
+                            <small class="inventory-field-hint">(PDF of the signed contract; needed to activate)</small></label>
+                        <app-lease-contract-attachments #lcFilesRef [contractId]="lcEditing()?.id || 0"
+                            [contractNo]="lcEditing()?.contractNo || ''" [required]="true"></app-lease-contract-attachments>
                     </div>
                 </div>
 
@@ -434,7 +447,15 @@
                     </select>
                     <input class="erp-input inventory-grid-search" type="text"
                         placeholder="Search contract, customer, asset" [ngModel]="lcSearch()"
-                        (ngModelChange)="lcSearch.set($event)" />
+                        (ngModelChange)="lcSearch.set($event); lcSelectedId.set(null)" />
+                    @if (lcSelectedId()) {
+                    <span class="erp-badge badge-info" style="cursor:pointer" title="Clear selection" (click)="lcSelectedId.set(null)">
+                        Selected: {{ lcSelectedNo() }} <i class="pi pi-times"></i>
+                    </span>
+                    }
+                    <button type="button" class="erp-btn btn-white btn-sm" [title]="lcSelectedId() ? 'Print selected contract' : 'Print list'" (click)="lcExportList('Print')"><i class="pi pi-print"></i></button>
+                    <button type="button" class="erp-btn btn-white btn-sm" [title]="lcSelectedId() ? 'PDF of selected contract' : 'PDF of list'" (click)="lcExportList('Pdf')"><i class="pi pi-file-pdf"></i></button>
+                    <button type="button" class="erp-btn btn-white btn-sm" [title]="lcSelectedId() ? 'Excel of selected contract' : 'Excel of list'" (click)="lcExportList('Excel')"><i class="pi pi-file-excel"></i></button>
                 </div>
             </div>
             <div class="tbl-wrap">
@@ -460,7 +481,9 @@
                         </tr>
                         } @else {
                         @for (c of lcFilteredContracts(); track c.id) {
-                        <tr [class.lc-row-open]="lcEditing()?.id === c.id">
+                            <tr [class.lc-row-open]="lcEditing()?.id === c.id" [class.lease-row-selected]="lcSelectedId() === c.id"
+                            (click)="lcSelectRow(c.id, $event)" style="cursor:pointer"
+                            [title]="lcSelectedId() === c.id ? 'Selected: Print / PDF / Excel give this contract. Click again to clear.' : 'Click to select for Print / PDF / Excel'">
                             <td class="text-center">
                                 <div class="inventory-row-actions">
                                     <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Show assets"
@@ -583,7 +606,7 @@
                                     </table>
                                     <div class="inventory-field-hint lc-meta">
                                         Deposit ₹{{ d.securityDeposit | number:'1.2-2' }} · Escalation {{
-                                        d.escalationPct }}% / year
+                                        d.escalationPct }}% every {{ (d.escalationEveryYears || 1) === 1 ? 'year' : (d.escalationEveryYears + ' years') }}
                                         @if (lcNextEscalation(d); as nextEsc) { (next {{ nextEsc }}) }
                                         · Branch {{ d.branchName || '-' }}
                                         @if (d.lastBilledTo) { · Billed to {{ lcDate(d.lastBilledTo) }} }
@@ -595,6 +618,8 @@
                                         {{ s.toDate ? lcDate(s.toDate) : 'now' }} ({{ s.reason }}) }
                                         @if (d.remarks) { · {{ d.remarks }} }
                                     </div>
+                                    <div class="pr-expand-hdr" style="margin-top:10px"><i class="pi pi-paperclip"></i><span>Contract file</span></div>
+                                    <app-lease-contract-attachments [contractId]="d.id" [contractNo]="d.contractNo" [readonly]="true"></app-lease-contract-attachments>
                                     @if (d.amendments.length) {
                                     <div class="pr-expand-hdr" style="margin-top:10px"><i
                                             class="pi pi-history"></i><span>Changes (amendments)</span></div>
@@ -775,9 +800,14 @@
                     </div>
                 </div>
                 <div class="erp-form-group">
-                    <label class="erp-label">Escalation % / year</label>
+                    <label class="erp-label">Escalation %</label>
                     <input class="erp-input" type="number" min="0" max="100" step="0.01" [ngModel]="d.escalationPct"
                         (ngModelChange)="lcPatchRenew({ escalationPct: $event })" />
+                </div>
+                <div class="erp-form-group">
+                    <label class="erp-label">Every (years)</label>
+                    <input class="erp-input" type="number" min="1" max="10" step="1" [ngModel]="d.escalationEveryYears"
+                        (ngModelChange)="lcPatchRenew({ escalationEveryYears: $event })" />
                 </div>
                 <div class="erp-form-group">
                     <label class="erp-label">Security Deposit (₹)</label>

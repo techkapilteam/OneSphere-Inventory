@@ -56,7 +56,14 @@
         <div class="erp-form-group">
           <label class="erp-label">Delivery challan prefix</label>
           <input class="erp-input" type="text" maxlength="10" [ngModel]="settings().challanPrefix" (ngModelChange)="setSetting('challanPrefix', $event)" />
-          <small class="inventory-field-hint">e.g. {{ settings().challanPrefix || 'LDC' }}-26-00001</small>
+          <small class="inventory-field-hint">e.g. {{ settings().challanPrefix || 'LDC' }}00001/26-27</small>
+        </div>
+        <div class="erp-form-group" style="grid-column: 1 / -1">
+          <label class="erp-label">Delivery challan Terms &amp; Conditions (default)</label>
+          <textarea class="erp-input" rows="5" maxlength="4000" [ngModel]="settings().challanTerms ?? ''"
+            (ngModelChange)="setSetting('challanTerms', $event)"
+            placeholder="1. The asset(s) remain the property of the company and are given on lease, not sold.&#10;2. The customer is responsible for loss or damage while the asset is with them.&#10;3. ..."></textarea>
+          <small class="inventory-field-hint">Filled in on every new handover; the coordinator can change it for one challan. Printed on the challan.</small>
         </div>
       </div>
 

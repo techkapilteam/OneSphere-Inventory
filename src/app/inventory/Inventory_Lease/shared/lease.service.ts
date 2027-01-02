@@ -7,7 +7,7 @@ import {
   LeaseBill, LeaseBillPreview, LeaseDueRow, LeaseGenerateRequest, LeaseGenerateResult,
   LeaseMovement, LeaseMovementRequest, LeaseReadingSheetRow, LeaseSettings, LeaseStatusAction, MeterReading,
   MeterReadingInput, LeaseRenewRequest,LeaseAmendment,LeaseAmendmentRequest,LeaseDepositRequest,LeaseDepositSummary,
-  RentalConversion, RentalConversionOptions, RentalConversionRequest, RentalConversionResult
+  RentalConversion, RentalConversionOptions, RentalConversionRequest, RentalConversionResult,LeaseAttachment,LeaseMovementPhotoGroup
 } from './lease.models';
 
 /** HTTP access to api/inventory/lease (Lease & Meter Billing v2). Later phases add their calls here. */
@@ -178,5 +178,45 @@ export class LeaseService {
 
   cancelRentalConversion(id: number, reason: string): Observable<LeaseApiResponse<RentalConversionResult>> {
     return this.http.post<LeaseApiResponse<RentalConversionResult>>(this.url(`rental-conversions/${id}/cancel`), { reason }, { headers: this.headers() });
+  }
+    // ── 367: contract file(s) ─────────────────────────────────────────────────
+  getContractAttachments(contractId: number): Observable<LeaseApiResponse<LeaseAttachment[]>> {
+    return this.http.get<LeaseApiResponse<LeaseAttachment[]>>(this.url(`contracts/${contractId}/attachments`), { headers: this.headers() });
+  }
+
+  uploadContractAttachment(contractId: number, file: File): Observable<LeaseApiResponse<LeaseAttachment>> {
+    const form = new FormData();
+    form.append('files', file, file.name);
+    return this.http.post<LeaseApiResponse<LeaseAttachment>>(this.url(`contracts/${contractId}/attachments/upload`), form, { headers: this.headers() });
+  }
+
+  deleteContractAttachment(contractId: number, attachmentId: number): Observable<LeaseApiResponse<unknown>> {
+    return this.http.delete<LeaseApiResponse<unknown>>(this.url(`contracts/${contractId}/attachments/${attachmentId}`), { headers: this.headers() });
+  }
+
+  /** Same endpoint the Purchase Invoice uses to show its files. */
+  downloadContractAttachment(fileKey: string): Observable<Blob> {
+    return this.http.get(`${sessionStorage.getItem('apiURL') || ''}/Accounts/DownloadImage/LeaseContractAttachment/${encodeURIComponent(fileKey)}`,
+      { headers: this.headers(), responseType: 'blob' });
+  }
+
+    // ── 369: photos of the assets on a challan / return note ──────────────────
+  getMovementPhotos(movementId: number): Observable<LeaseApiResponse<LeaseMovementPhotoGroup[]>> {
+    return this.http.get<LeaseApiResponse<LeaseMovementPhotoGroup[]>>(this.url(`movements/${movementId}/photos`), { headers: this.headers() });
+  }
+
+  uploadMovementPhoto(movementItemId: number, file: File): Observable<LeaseApiResponse<LeaseAttachment>> {
+    const form = new FormData();
+    form.append('files', file, file.name);
+    return this.http.post<LeaseApiResponse<LeaseAttachment>>(this.url(`movements/items/${movementItemId}/photos/upload`), form, { headers: this.headers() });
+  }
+
+  deleteMovementPhoto(movementItemId: number, photoId: number): Observable<LeaseApiResponse<unknown>> {
+    return this.http.delete<LeaseApiResponse<unknown>>(this.url(`movements/items/${movementItemId}/photos/${photoId}`), { headers: this.headers() });
+  }
+
+  downloadMovementPhoto(fileKey: string): Observable<Blob> {
+    return this.http.get(`${sessionStorage.getItem('apiURL') || ''}/Accounts/DownloadImage/LeaseMovementPhotos/${encodeURIComponent(fileKey)}`,
+      { headers: this.headers(), responseType: 'blob' });
   }
 }

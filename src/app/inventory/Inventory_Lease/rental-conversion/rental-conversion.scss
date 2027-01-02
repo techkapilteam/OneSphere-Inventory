@@ -66,3 +66,16 @@
   gap: 10px;
   margin: 0 0 12px;
 }
+
+// Lease screens: row selected for Print / PDF / Excel
+.erp-table tbody tr.lease-row-selected > td {
+  background: #dbeafe !important;
+  border-top: 1px solid #93c5fd !important;
+  border-bottom: 1px solid #93c5fd !important;
+}
+.erp-table tbody tr.lease-row-selected > td:first-child {
+  box-shadow: inset 4px 0 0 #1d4ed8;
+}
+.erp-table tbody tr.lease-row-selected:hover > td {
+  background: #cfe0fc !important;
+}

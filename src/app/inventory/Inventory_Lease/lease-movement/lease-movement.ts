@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy,OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { NgSelectModule } from '@ng-select/ng-select';
@@ -12,7 +12,8 @@ import {
   LEASE_STATUS_LABELS, LEASE_TRANSPORT_OPTIONS, LeasableAsset, LeasableSerial, LeaseAsset, LeaseContract,
   LeaseContractListItem, LeaseMovement, LeaseMovementItemRequest, LeaseMovementType, LeaseReturnOutcome
 } from '../shared/lease.models';
-
+import { LeaseMovementPhotosComponent } from './lease-movement-photos.component';
+import { InventoryExportDocument, InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
 /** What the user fills for one asset row. */
 interface LmRow {
   selected: boolean;
@@ -22,6 +23,8 @@ interface LmRow {
   outcome: LeaseReturnOutcome;
   /** meter id -> value (opening at handover, closing at return) */
   readings: Record<number, number | null>;
+    /** 369: photos picked before posting (uploaded right after the challan is saved) */
+  photos: { file: File; url: string }[];
 }
 
 function toIso(d: Date | null): string | null {
@@ -33,18 +36,16 @@ function fromIso(v: string | null | undefined): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? ''));
   return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
 }
-const escapeHtml = (v: unknown): string =>
-  String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 /** Handover / Return: Lease Delivery Challans and return notes of a contract. */
 @Component({
   selector: 'app-inventory-lease-movement',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgSelectModule, DatePickerModule, InventoryScreenShell],
+  imports: [CommonModule, FormsModule, NgSelectModule, DatePickerModule, InventoryScreenShell,LeaseMovementPhotosComponent],
   templateUrl: './lease-movement.html',
   styleUrl: './lease-movement.scss'
 })
-export class InventoryLeaseMovementComponent implements OnInit {
+export class InventoryLeaseMovementComponent implements OnInit, OnDestroy {
   readonly config = leaseMovementConfig;
   readonly statusLabels = LEASE_STATUS_LABELS;
   readonly transportOptions = LEASE_TRANSPORT_OPTIONS;
@@ -52,6 +53,7 @@ export class InventoryLeaseMovementComponent implements OnInit {
   readonly today = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
 
   private readonly api = inject(LeaseService);
+  private readonly exportService = inject(InventoryExportService);
   private readonly route = inject(ActivatedRoute);
   private readonly toast = createInventoryToast();
 
@@ -73,6 +75,12 @@ export class InventoryLeaseMovementComponent implements OnInit {
   readonly transportMode = signal<string | null>('Road');
   readonly vehicleNo = signal('');
   readonly remarks = signal('');
+    /** 369: T&C printed on this challan (filled from Lease Settings for a handover). */
+  readonly terms = signal('');
+  private defaultTerms = '';
+  /** 369: the challan whose photos are open. */
+  readonly photosOf = signal<LeaseMovement | null>(null);
+  readonly maxPhotos = 5;
   readonly rows = signal<Record<number, LmRow>>({});
   readonly saving = signal(false);
 
@@ -105,6 +113,10 @@ export class InventoryLeaseMovementComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadContracts();
+    this.api.getSettings().subscribe({
+      next: res => { this.defaultTerms = res.data?.challanTerms ?? ''; if (this.mode() === 'handover') this.terms.set(this.defaultTerms); },
+      error: () => {}
+    });
     const fromUrl = Number(this.route.snapshot.queryParamMap.get('contractId'));
     if (fromUrl) this.selectContract(fromUrl);
   }
@@ -146,11 +158,12 @@ export class InventoryLeaseMovementComponent implements OnInit {
   }
 
   private resetRows(): void {
+    for (const r of Object.values(this.rows())) for (const p of r.photos ?? []) URL.revokeObjectURL(p.url);
     const rows: Record<number, LmRow> = {};
     for (const a of this.contract()?.assets ?? []) {
       rows[a.id!] = {
         selected: false, serialUnitId: a.serialUnitId ?? null, assetRef: a.assetRef ?? '', condition: '',
-        outcome: 'in_stock', readings: {}
+        outcome: 'in_stock', readings: {}, photos: []
       };
     }
     this.rows.set(rows);
@@ -158,13 +171,14 @@ export class InventoryLeaseMovementComponent implements OnInit {
 
   setMode(m: LeaseMovementType): void {
     this.mode.set(m);
+    this.terms.set(m === 'handover' ? this.defaultTerms : '');
     this.resetRows();
   }
 
   // ── rows ──────────────────────────────────────────────────────────────────
   row(a: LeaseAsset): LmRow {
-    return this.rows()[a.id!] ?? { selected: false, serialUnitId: null, assetRef: '', condition: '', outcome: 'in_stock', readings: {} };
-  }
+    return this.rows()[a.id!] ?? { selected: false, serialUnitId: null, assetRef: '', condition: '', outcome: 'in_stock', readings: {}, photos: [] };
+    }
 
   patchRow(a: LeaseAsset, patch: Partial<LmRow>): void {
     this.rows.update(r => ({ ...r, [a.id!]: { ...this.row(a), ...patch } }));
@@ -183,6 +197,54 @@ export class InventoryLeaseMovementComponent implements OnInit {
     const next = { ...this.rows() };
     for (const a of this.modeAssets()) next[a.id!] = { ...this.row(a), selected: on };
     this.rows.set(next);
+  }
+    // ── 369: photos picked on the form ────────────────────────────────────────
+  pickPhotos(a: LeaseAsset, event: Event): void {
+    const el = event.target as HTMLInputElement;
+    const files = Array.from(el.files ?? []);
+    el.value = '';
+    const r = this.row(a);
+    const next = [...r.photos];
+    for (const f of files) {
+      const ext = (f.name.split('.').pop() || '').toLowerCase();
+      if (!['jpg', 'jpeg', 'png', 'webp'].includes(ext)) { this.toast.error(`${f.name}: photos must be JPG, PNG or WEBP.`); continue; }
+      if (f.size > 10 * 1024 * 1024) { this.toast.error(`${f.name}: larger than 10 MB.`); continue; }
+      if (next.length >= this.maxPhotos) { this.toast.error(`Up to ${this.maxPhotos} photos per asset.`); break; }
+      next.push({ file: f, url: URL.createObjectURL(f) });
+    }
+    this.patchRow(a, { photos: next });
+  }
+
+  removePhoto(a: LeaseAsset, index: number): void {
+    const r = this.row(a);
+    URL.revokeObjectURL(r.photos[index].url);
+    this.patchRow(a, { photos: r.photos.filter((_, i) => i !== index) });
+  }
+
+  openPhoto(url: string): void { window.open(url, '_blank'); }
+
+  /** After the challan is saved: each picked photo goes to its asset's line, one at a time. */
+  private uploadPhotos(saved: LeaseMovement, picked: { leaseAssetId: number; files: File[] }[]): void {
+    const jobs: { itemId: number; file: File }[] = [];
+    for (const p of picked) {
+      const item = saved.items.find(i => i.leaseAssetId === p.leaseAssetId);
+      if (item?.id) for (const f of p.files) jobs.push({ itemId: item.id, file: f });
+    }
+    if (!jobs.length) return;
+    let done = 0;
+    const next = (): void => {
+      const job = jobs.shift();
+      if (!job) { this.toast.success(`${done} photo(s) saved on ${saved.movementNo}.`); return; }
+      this.api.uploadMovementPhoto(job.itemId, job.file).subscribe({
+        next: () => { done++; next(); },
+        error: err => this.toast.error(`${saved.movementNo} saved, but a photo did not upload (${LeaseService.errorMessage(err)}). Add it with the camera button in the list.`)
+      });
+    };
+    next();
+  }
+
+  ngOnDestroy(): void {
+    for (const r of Object.values(this.rows())) for (const p of r.photos ?? []) URL.revokeObjectURL(p.url);
   }
 
   // ── post ──────────────────────────────────────────────────────────────────
@@ -232,10 +294,12 @@ export class InventoryLeaseMovementComponent implements OnInit {
         closingReadings: handover ? [] : readings
       };
     });
+    const picked = this.modeAssets().filter(a => this.row(a).selected && this.row(a).photos.length)
+      .map(a => ({ leaseAssetId: a.id!, files: this.row(a).photos.map(p => p.file) }));
     this.saving.set(true);
     this.api.saveMovement({
       contractId: c.id, movementType: this.mode(), movementDate: toIso(this.movementDate())!,
-      transportMode: this.transportMode(), vehicleNo: this.vehicleNo().trim() || null, remarks: this.remarks().trim() || null,
+      transportMode: this.transportMode(), vehicleNo: this.vehicleNo().trim() || null, remarks: this.remarks().trim() || null,terms: this.terms().trim(),
       items
     }).subscribe({
       next: res => {
@@ -243,6 +307,8 @@ export class InventoryLeaseMovementComponent implements OnInit {
         this.toast.success(res.message || 'Posted.');
         this.vehicleNo.set('');
         this.remarks.set('');
+        this.terms.set(handover ? this.defaultTerms : '');
+        if (res.data) this.uploadPhotos(res.data, picked);
         this.selectContract(c.id);
         this.loadContracts();
         if (res.data && handover) this.print(res.data);
@@ -259,67 +325,98 @@ export class InventoryLeaseMovementComponent implements OnInit {
     });
   }
 
-  // ── print (Lease Delivery Challan / return note) ──────────────────────────
-  print(m: LeaseMovement): void {
+    // ── print: same page as the Delivery Challan (logo, company, branch, grid, footer) ──
+  print(m: LeaseMovement, mode: 'Print' | 'Pdf' = 'Print'): void {
     const handover = m.movementType === 'handover';
+    const cancelled = m.status === 'cancelled';
     const addr = m.customerAddress;
     const customerAddress = [addr?.address, addr?.city, addr?.district, addr?.state, addr?.pincode].filter(Boolean).join(', ');
-    const meterName = (id: number) => {
+    const money = (v: number | null | undefined) => Number(v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // the API sends each reading with its meter name; older data: look it up on the contract
+    const meterName = (id: unknown) => {
       for (const a of this.contract()?.assets ?? []) {
-        const meter = a.meters.find(x => x.id === id);
+        const meter = a.meters.find(x => Number(x.id) === Number(id));
         if (meter) return meter.meterName ?? 'Meter';
       }
       return 'Meter';
     };
-    const readingsText = (list: { lease_meter_id: number; reading_value: number | null }[] | null) =>
-      (list ?? []).filter(r => r.reading_value !== null && r.reading_value !== undefined && (r.reading_value as unknown) !== '')
-        .map(r => `${escapeHtml(meterName(r.lease_meter_id))}: ${escapeHtml(r.reading_value)}`).join('<br>');
-    // a challan saved before 26-Dec-2026 may hold no opening values: show the contract's opening reading of each meter
+    const readingsText = (list: any[] | null | undefined) =>
+      (list ?? []).filter(r => r?.reading_value !== null && r?.reading_value !== undefined && r?.reading_value !== '')
+        .map(r => `${r.meter_name || meterName(r.lease_meter_id)}: ${Number(r.reading_value).toLocaleString('en-IN')}`).join('\n');
+    // challans saved before 26-Dec-2026 may hold no opening values: the contract's opening reading of each meter
     const openingFallback = (leaseAssetId: number) => {
       const asset = (this.contract()?.assets ?? []).find(x => x.id === leaseAssetId);
       return (asset?.meters ?? []).filter(x => x.id)
-        .map(x => `${escapeHtml(x.meterName ?? 'Meter')}: ${escapeHtml(x.openingReading ?? 0)}`).join('<br>');
+        .map(x => `${x.meterName ?? 'Meter'}: ${Number(x.openingReading ?? 0).toLocaleString('en-IN')}`).join('\n');
     };
-    const rows = m.items.map(i => `
-      <tr>
-        <td>${i.sno}</td>
-        <td>${escapeHtml(i.productName)}<br><small>${escapeHtml(i.productCode)}</small></td>
-        <td>${escapeHtml(i.assetRef)}</td>
-        <td>${escapeHtml(i.site || 'Customer address')}</td>
-        <td>${escapeHtml(i.condition)}</td>
-        <td>${(handover ? (readingsText(i.openingReadings) || openingFallback(i.leaseAssetId)) : readingsText(i.closingReadings)) || '-'}</td>
-        ${handover ? '' : `<td>${i.outcome === 'under_repair' ? 'Under repair' : 'Back in stock'}</td>`}
-      </tr>`).join('');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(m.movementNo)}</title>
-      <style>
-        body{font-family:Arial,sans-serif;font-size:12px;margin:24px;color:#111}
-        h2{margin:0 0 4px} .muted{color:#555} table{width:100%;border-collapse:collapse;margin-top:14px}
-        th,td{border:1px solid #999;padding:6px;text-align:left;vertical-align:top} th{background:#f0f0f0}
-        .grid{display:flex;justify-content:space-between;gap:24px;margin-top:12px} .sign{margin-top:48px;display:flex;justify-content:space-between}
-        .note{margin-top:12px;padding:8px;border:1px dashed #999}
-      </style></head><body>
-      <h2>${handover ? 'Lease Delivery Challan' : 'Lease Return Note'}</h2>
-      <div class="muted">${handover ? 'Asset given on lease - returnable - not a sale' : 'Leased asset received back from the customer'}</div>
-      <div class="grid">
-        <div><strong>No:</strong> ${escapeHtml(m.movementNo)}<br><strong>Date:</strong> ${escapeHtml(this.date(m.movementDate))}<br>
-             <strong>Contract:</strong> ${escapeHtml(m.contractNo)}<br><strong>Branch:</strong> ${escapeHtml(m.branchName)}</div>
-        <div><strong>${handover ? 'Delivered to' : 'Received from'}:</strong> ${escapeHtml(m.customerName)}<br>
-             ${escapeHtml(customerAddress)}<br>${m.customerGstin ? 'GSTIN: ' + escapeHtml(m.customerGstin) : ''}</div>
-        <div><strong>Transport:</strong> ${escapeHtml(m.transportMode || '-')}<br><strong>Vehicle:</strong> ${escapeHtml(m.vehicleNo || '-')}</div>
-      </div>
-      <table><thead><tr><th>#</th><th>Asset</th><th>Serial / Asset No</th><th>Installation site</th><th>Condition</th>
-        <th>${handover ? 'Meter at handover' : 'Closing meter'}</th>${handover ? '' : '<th>Outcome</th>'}</tr></thead>
-        <tbody>${rows}</tbody></table>
-      ${handover ? '<div class="note">The above asset(s) remain the property of the company and are given on lease under the contract mentioned. They are not sold.</div>' : ''}
-      ${m.remarks ? `<p><strong>Remarks:</strong> ${escapeHtml(m.remarks)}</p>` : ''}
-      ${m.status === 'cancelled' ? '<p><strong>CANCELLED</strong></p>' : ''}
-      <div class="sign"><div>Customer signature</div><div>Authorised signatory</div></div>
-      <script>window.onload = () => window.print();</script>
-      </body></html>`;
-    const w = window.open('', '_blank', 'width=900,height=700');
-    if (!w) { this.toast.error('Allow pop-ups to print the challan.'); return; }
-    w.document.write(html);
-    w.document.close();
+
+    const period = `${this.date(m.contractStartDate)} to ${m.contractEndDate ? this.date(m.contractEndDate) : 'open'}`;
+    const refLabel = this.transportRefLabel(m.transportMode);
+    // the number is in the title, so it is not repeated here; fields print left / right in pairs
+    const fields: Array<[string, string]> = [
+      [handover ? 'LDC Date' : 'Return Date', this.date(m.movementDate)],
+      ['Contract', `${m.contractNo ?? ''} (${period})`],
+      [handover ? 'Customer' : 'Received From', m.customerName ?? ''],
+      [handover ? 'Installation Address' : 'Address', customerAddress],
+      ['Customer GSTIN', m.customerGstin || '-'],
+      ['Transport', m.transportMode || '-'],
+      [refLabel, m.vehicleNo || '-'],
+      ['Status', cancelled ? 'Cancelled' : 'Posted'],
+      ...(handover ? [['Returnable', 'Yes - given on lease, not sold'] as [string, string]] : [])
+    ];
+
+    const columns = handover
+      ? ['#', 'Asset', 'Serial / Asset No', 'HSN', 'Meter at Handover', 'Value']
+      : ['#', 'Asset', 'Serial / Asset No', 'Closing Meter', 'Back As'];
+    const rows = m.items.map(i => handover ? [
+      String(i.sno),
+      `${i.productName ?? ''}${i.productCode ? '\n' + i.productCode : ''}`,
+      i.assetRef ?? '',
+      i.hsnCode || '-',
+      readingsText(i.openingReadings) || openingFallback(i.leaseAssetId) || '-',
+      money(i.unitCost)
+    ] : [
+      String(i.sno),
+      `${i.productName ?? ''}${i.productCode ? '\n' + i.productCode : ''}`,
+      i.assetRef ?? '',
+      readingsText(i.closingReadings) || '-',
+      i.outcome === 'under_repair' ? 'Under repair' : 'Back in stock'
+    ]);
+    const totalValue = m.items.reduce((s, i) => s + Number(i.unitCost ?? 0), 0);
+
+    const doc: InventoryExportDocument = {
+      title: `${handover ? 'Lease Delivery Challan' : 'Lease Return Note'} - ${m.movementNo}${cancelled ? ' (CANCELLED)' : ''}`,
+      orientation: 'portrait',
+      fields,
+      columns,
+      rows,
+      summary: handover
+        ? [['Items', String(m.items.length)], ['Total Value', money(totalValue)]]
+        : [['Items', String(m.items.length)]],
+      notes: m.remarks || '',
+      notesLabel: 'Remarks',
+      terms: (m.terms ?? '').split(/\r?\n/).map(t => t.trim()).filter(Boolean),
+      signatures: handover
+        ? ['Received the above in good condition\n(Customer signature & seal)', 'Authorised Signatory']
+        : ['Handed back by (Customer)', 'Received by (Authorised Signatory)'],
+      firstSignatureBoxed: true,
+      signaturesAtBottom: true,
+      signaturesBelowContent: true,
+      fileName: `${handover ? 'Lease_Delivery_Challan' : 'Lease_Return_Note'}_${m.movementNo.replace(/\//g, '-')}`
+    };
+    this.exportService.pdf(doc, mode);
+  }
+
+  /** What the "Vehicle No" box holds for each transport mode. */
+  transportRefLabel(mode: string | null | undefined): string {
+    switch (String(mode ?? '').toLowerCase()) {
+      case 'air': return 'AWB / Flight No';
+      case 'courier': return 'Courier Docket No';
+      case 'rail': return 'RR / Train No';
+      case 'hand delivery': return 'Delivered By';
+      default: return 'Vehicle No';
+    }
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────

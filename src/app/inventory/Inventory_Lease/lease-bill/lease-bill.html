@@ -101,6 +101,7 @@
                     <td>
                       <span class="erp-badge" [ngClass]="stateClass(d.state)">{{ stateLabels[d.state] }}</span>
                       @if (d.message) { <small class="inventory-field-hint">{{ d.message }}</small> }
+                      @if (isNothing(d) && canSelect(d)) { <small class="inventory-field-hint">Tick to close this period without an invoice.</small> }
                     </td>
                   </tr>
                   @if (r.open) {
@@ -202,7 +203,13 @@
           <h3>Billing History</h3>
           <p>🚫 cancels a bill's draft invoice and releases the bill (its period and readings can be billed again). A posted invoice needs a credit note first.</p>
         </div>
-        <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Refresh" (click)="loadBills()"><i class="pi pi-refresh"></i></button>
+
+        <div class="grid-export-actions">
+          <button type="button" class="erp-btn btn-white btn-sm" [title]="selectedBillId() ? 'Print selected bill' : 'Print list'" (click)="exportBills('Print')"><i class="pi pi-print"></i></button>
+          <button type="button" class="erp-btn btn-white btn-sm" [title]="selectedBillId() ? 'PDF of selected bill' : 'PDF of list'" (click)="exportBills('Pdf')"><i class="pi pi-file-pdf"></i></button>
+          <button type="button" class="erp-btn btn-white btn-sm" [title]="selectedBillId() ? 'Excel of selected bill' : 'Excel of list'" (click)="exportBills('Excel')"><i class="pi pi-file-excel"></i></button>
+          <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Refresh" (click)="loadBills()"><i class="pi pi-refresh"></i></button>
+        </div>
       </div>
       <div class="tbl-wrap">
         <table class="erp-table compact">
@@ -214,7 +221,8 @@
           </thead>
           <tbody>
             @for (b of bills(); track b.id) {
-              <tr [class.lb-released]="b.status === 'released'">
+              <tr [class.lb-released]="b.status === 'released'" [class.lease-row-selected]="selectedBillId() === b.id"
+                  (click)="selectBill(b, $event)" style="cursor:pointer">
                 <td class="text-center">
                   <div class="inventory-row-actions">
                     <button type="button" class="erp-btn btn-white btn-icon btn-sm" title="Lines" (click)="toggleBill(b)">
@@ -241,7 +249,7 @@
                   {{ b.invoiceNumber || '-' }}
                   @if (b.invoiceStatus) { <span class="erp-badge" [ngClass]="invoiceStatusClass(b.invoiceStatus)">{{ b.invoiceStatus }}</span> }
                 </td>
-                <td><span class="erp-badge" [ngClass]="stateClass(b.status)">{{ b.status }}</span></td>
+                <td><span class="erp-badge" [ngClass]="stateClass(b.status)">{{ billStatusLabel(b.status) }}</span></td>
               </tr>
               @if (openBills()[b.id]) {
                 <tr class="pr-expand-tr">

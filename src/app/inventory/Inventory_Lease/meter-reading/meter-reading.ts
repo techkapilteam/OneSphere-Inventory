@@ -12,7 +12,8 @@ import {
   LEASE_STATUS_LABELS, LeaseContractListItem, LeaseReadingSheetRow, MeterReading, MeterReadingInput,
   MeterReadingType, READING_TYPE_LABELS, READING_TYPE_OPTIONS
 } from '../shared/lease.models';
-
+import { InventoryExportService } from '../../Inventory_Shared/inventory-export.service';
+import { LeaseExportMode, exportLeaseList, leaseFileDate, leaseMoney } from '../shared/lease-list-export';
 type EntryType = Exclude<MeterReadingType, 'closing'>;
 
 /** What the user types for one meter. */
@@ -56,6 +57,7 @@ export class InventoryLeaseMeterReadingComponent implements OnInit {
   readonly today = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
 
   private readonly api = inject(LeaseService);
+  private readonly exportService = inject(InventoryExportService);
   private readonly route = inject(ActivatedRoute);
   private readonly toast = createInventoryToast();
 
@@ -123,6 +125,45 @@ export class InventoryLeaseMeterReadingComponent implements OnInit {
       next: res => this.history.set(res.data ?? []),
       error: err => this.fail(err)
     });
+  }
+
+
+    /** Reading History of the picked contract as Print / PDF / Excel (status filter applied). */
+  exportHistory(mode: LeaseExportMode): void {
+    const c = this.contracts().find(x => x.id === this.contractId());
+    const list = this.history();
+    const num = (v: number | null | undefined) => v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN');
+    const ok = exportLeaseList(this.exportService, mode, {
+      title: `Meter Readings - ${c?.contractNo ?? ''}`,
+      orientation: 'landscape',
+      fields: [
+        ['Contract', c ? `${c.contractNo} · ${c.leaseItems ?? ''}` : '-'],
+        ['Customer', c?.customerName ?? '-'],
+        ['Status', this.statusFilter() ? this.statusFilter().charAt(0).toUpperCase() + this.statusFilter().slice(1) : 'All']
+      ],
+      columns: ['#', 'Date', 'Asset', 'Serial / Asset No', 'Meter', 'Previous', 'Reading', 'Usage', 'Type', 'Status', 'Remarks'],
+      rows: list.map((h, i) => [
+        String(i + 1),
+        this.date(h.readingDate),
+        h.productName ?? '',
+        h.assetRef ?? '',
+        h.meterName ?? '',
+        h.readingType === 'reset' || h.readingType === 'replacement'
+          ? `${num(h.previousValue)} → ${num(h.oldMeterFinal)} | ${num(h.baselineValue)}`
+          : num(h.previousValue),
+        num(h.readingValue),
+        num(h.usageQty),
+        this.typeLabels[h.readingType] ?? h.readingType,
+        h.status.charAt(0).toUpperCase() + h.status.slice(1),
+        h.remarks || ''
+      ]),
+      summary: [
+        ['Readings', String(list.length)],
+        ['Usage (not void)', Number(list.filter(h => h.status !== 'void').reduce((s, h) => s + Number(h.usageQty ?? 0), 0)).toLocaleString('en-IN')]
+      ],
+      fileName: `Meter_Readings_${(c?.contractNo ?? 'contract').replace(/\//g, '-')}_${leaseFileDate()}`
+    });
+    if (!ok) this.toast.error('No readings to export.');
   }
 
   private blankEntry(r: LeaseReadingSheetRow): MrEntry {
